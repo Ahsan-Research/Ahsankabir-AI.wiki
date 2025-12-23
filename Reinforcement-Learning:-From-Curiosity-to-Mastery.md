@@ -4178,3 +4178,1405 @@ windy_env, windy_policy, windy_Q, windy_rewards = windy_gridworld_project()
 - ε-greedy policies balance exploration and exploitation
 
 ---
+
+# **CHAPTER 6: Temporal-Difference Learning: The RL Breakthrough**
+
+#### **6.1 The TD Idea: Learning Guess-from-Guess**
+
+**Analogy: Predicting the Weather**
+Imagine predicting today's high temperature:
+- **Monte Carlo:** Wait until midnight, then update based on actual high
+- **Temporal Difference:** Update at noon based on noon temp and afternoon forecast
+
+**The TD Breakthrough:** Update estimates based on other estimates!
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from collections import defaultdict, deque
+import random
+
+class TemporalDifferenceLearning:
+    """Temporal Difference learning algorithms"""
+    
+    def __init__(self, env, gamma=0.9, alpha=0.1):
+        self.env = env
+        self.gamma = gamma
+        self.alpha = alpha  # Learning rate
+        
+    def td_prediction(self, policy, num_episodes=1000):
+        """
+        TD(0) prediction algorithm
+        V(s) ← V(s) + α[r + γV(s') - V(s)]
+        """
+        # Initialize value function
+        V = defaultdict(float)
+        
+        for episode in range(num_episodes):
+            state = self.env.reset()
+            done = False
+            
+            while not done:
+                # Get action from policy
+                if isinstance(policy, dict):
+                    action = policy.get(state, 0)
+                else:
+                    action = policy(state)
+                
+                # Take action
+                next_state, reward, done = self.env.step(action)
+                
+                # TD update
+                td_target = reward + self.gamma * V[next_state] * (not done)
+                td_error = td_target - V[state]
+                V[state] += self.alpha * td_error
+                
+                state = next_state
+            
+            if (episode + 1) % 100 == 0:
+                print(f"Episode {episode + 1}/{num_episodes}")
+        
+        return V
+    
+    def sarsa(self, num_episodes=5000, epsilon=0.1):
+        """
+        SARSA algorithm: On-policy TD control
+        Q(s,a) ← Q(s,a) + α[r + γQ(s',a') - Q(s,a)]
+        """
+        # Initialize Q-function
+        Q = defaultdict(lambda: np.zeros(self.env.action_space.n))
+        
+        # Create epsilon-greedy policy
+        def epsilon_greedy_policy(state, epsilon):
+            if np.random.random() < epsilon:
+                return np.random.randint(self.env.action_space.n)
+            else:
+                return np.argmax(Q[state])
+        
+        # Track performance
+        episode_rewards = []
+        episode_lengths = []
+        
+        for episode in range(num_episodes):
+            state = self.env.reset()
+            action = epsilon_greedy_policy(state, epsilon)
+            total_reward = 0
+            steps = 0
+            done = False
+            
+            while not done:
+                # Take action
+                next_state, reward, done = self.env.step(action)
+                total_reward += reward
+                steps += 1
+                
+                # Choose next action
+                next_action = epsilon_greedy_policy(next_state, epsilon)
+                
+                # SARSA update
+                td_target = reward + self.gamma * Q[next_state][next_action] * (not done)
+                td_error = td_target - Q[state][action]
+                Q[state][action] += self.alpha * td_error
+                
+                # Update state and action
+                state = next_state
+                action = next_action
+            
+            episode_rewards.append(total_reward)
+            episode_lengths.append(steps)
+            
+            # Decay epsilon
+            epsilon = max(0.01, epsilon * 0.995)
+            
+            if (episode + 1) % 500 == 0:
+                avg_reward = np.mean(episode_rewards[-500:])
+                print(f"Episode {episode + 1}: Avg reward = {avg_reward:.2f}")
+        
+        # Extract deterministic policy
+        policy = {}
+        for state in Q:
+            policy[state] = np.argmax(Q[state])
+        
+        return policy, Q, episode_rewards, episode_lengths
+    
+    def q_learning(self, num_episodes=5000, epsilon=0.1):
+        """
+        Q-learning algorithm: Off-policy TD control
+        Q(s,a) ← Q(s,a) + α[r + γ max_a' Q(s',a') - Q(s,a)]
+        """
+        # Initialize Q-function
+        Q = defaultdict(lambda: np.zeros(self.env.action_space.n))
+        
+        # Track performance
+        episode_rewards = []
+        episode_lengths = []
+        
+        for episode in range(num_episodes):
+            state = self.env.reset()
+            total_reward = 0
+            steps = 0
+            done = False
+            
+            while not done:
+                # Epsilon-greedy action selection
+                if np.random.random() < epsilon:
+                    action = np.random.randint(self.env.action_space.n)
+                else:
+                    action = np.argmax(Q[state])
+                
+                # Take action
+                next_state, reward, done = self.env.step(action)
+                total_reward += reward
+                steps += 1
+                
+                # Q-learning update
+                if done:
+                    td_target = reward
+                else:
+                    td_target = reward + self.gamma * np.max(Q[next_state])
+                
+                td_error = td_target - Q[state][action]
+                Q[state][action] += self.alpha * td_error
+                
+                # Update state
+                state = next_state
+            
+            episode_rewards.append(total_reward)
+            episode_lengths.append(steps)
+            
+            # Decay epsilon
+            epsilon = max(0.01, epsilon * 0.995)
+            
+            if (episode + 1) % 500 == 0:
+                avg_reward = np.mean(episode_rewards[-500:])
+                print(f"Episode {episode + 1}: Avg reward = {avg_reward:.2f}")
+        
+        # Extract deterministic policy
+        policy = {}
+        for state in Q:
+            policy[state] = np.argmax(Q[state])
+        
+        return policy, Q, episode_rewards, episode_lengths
+    
+    def expected_sarsa(self, num_episodes=5000, epsilon=0.1):
+        """
+        Expected SARSA algorithm
+        Q(s,a) ← Q(s,a) + α[r + γ 𝔼[Q(s',a')] - Q(s,a)]
+        """
+        # Initialize Q-function
+        Q = defaultdict(lambda: np.zeros(self.env.action_space.n))
+        
+        # Track performance
+        episode_rewards = []
+        episode_lengths = []
+        
+        for episode in range(num_episodes):
+            state = self.env.reset()
+            total_reward = 0
+            steps = 0
+            done = False
+            
+            while not done:
+                # Epsilon-greedy action selection
+                if np.random.random() < epsilon:
+                    action = np.random.randint(self.env.action_space.n)
+                else:
+                    action = np.argmax(Q[state])
+                
+                # Take action
+                next_state, reward, done = self.env.step(action)
+                total_reward += reward
+                steps += 1
+                
+                # Expected SARSA update
+                if done:
+                    expected_next_q = 0
+                else:
+                    # Calculate expected value of next state
+                    max_q = np.max(Q[next_state])
+                    
+                    # Count number of actions with max Q-value
+                    n_max_actions = np.sum(Q[next_state] == max_q)
+                    
+                    # Calculate probabilities for epsilon-greedy policy
+                    greedy_prob = 1 - epsilon + epsilon / self.env.action_space.n
+                    non_greedy_prob = epsilon / self.env.action_space.n
+                    
+                    # Calculate expected value
+                    expected_next_q = 0
+                    for a in range(self.env.action_space.n):
+                        if Q[next_state][a] == max_q:
+                            prob = greedy_prob / n_max_actions if n_max_actions > 0 else 0
+                        else:
+                            prob = non_greedy_prob
+                        expected_next_q += prob * Q[next_state][a]
+                
+                td_target = reward + self.gamma * expected_next_q
+                td_error = td_target - Q[state][action]
+                Q[state][action] += self.alpha * td_error
+                
+                # Update state
+                state = next_state
+            
+            episode_rewards.append(total_reward)
+            episode_lengths.append(steps)
+            
+            # Decay epsilon
+            epsilon = max(0.01, epsilon * 0.995)
+        
+        # Extract deterministic policy
+        policy = {}
+        for state in Q:
+            policy[state] = np.argmax(Q[state])
+        
+        return policy, Q, episode_rewards, episode_lengths
+```
+
+#### **6.2 TD(λ): Bridging Monte Carlo and TD(0)**
+
+```python
+class EligibilityTraces:
+    """TD(λ) with eligibility traces"""
+    
+    def __init__(self, env, gamma=0.9, alpha=0.1, lambda_param=0.7):
+        self.env = env
+        self.gamma = gamma
+        self.alpha = alpha
+        self.lambda_param = lambda_param
+        
+    def td_lambda_prediction(self, policy, num_episodes=1000):
+        """
+        TD(λ) prediction with eligibility traces
+        """
+        V = defaultdict(float)  # State values
+        e = defaultdict(float)  # Eligibility traces
+        
+        episode_rewards = []
+        
+        for episode in range(num_episodes):
+            # Reset eligibility traces
+            e.clear()
+            
+            state = self.env.reset()
+            total_reward = 0
+            done = False
+            
+            while not done:
+                # Get action from policy
+                if isinstance(policy, dict):
+                    action = policy.get(state, 0)
+                else:
+                    action = policy(state)
+                
+                # Take action
+                next_state, reward, done = self.env.step(action)
+                total_reward += reward
+                
+                # Calculate TD error
+                if done:
+                    td_target = reward
+                else:
+                    td_target = reward + self.gamma * V[next_state]
+                
+                td_error = td_target - V[state]
+                
+                # Update eligibility trace for current state
+                e[state] = e.get(state, 0) + 1
+                
+                # Update all states
+                for s in list(e.keys()):
+                    V[s] += self.alpha * td_error * e[s]
+                    e[s] *= self.gamma * self.lambda_param
+                
+                state = next_state
+            
+            episode_rewards.append(total_reward)
+        
+        return V, episode_rewards
+    
+    def sarsa_lambda(self, num_episodes=2000, epsilon=0.1):
+        """
+        SARSA(λ) algorithm with eligibility traces
+        """
+        # Initialize Q-function and eligibility traces
+        Q = defaultdict(lambda: np.zeros(self.env.action_space.n))
+        E = defaultdict(lambda: np.zeros(self.env.action_space.n))
+        
+        episode_rewards = []
+        episode_lengths = []
+        
+        for episode in range(num_episodes):
+            # Reset eligibility traces
+            E.clear()
+            
+            state = self.env.reset()
+            
+            # Choose action
+            if np.random.random() < epsilon:
+                action = np.random.randint(self.env.action_space.n)
+            else:
+                action = np.argmax(Q[state])
+            
+            total_reward = 0
+            steps = 0
+            done = False
+            
+            while not done:
+                # Take action
+                next_state, reward, done = self.env.step(action)
+                total_reward += reward
+                steps += 1
+                
+                # Choose next action
+                if np.random.random() < epsilon:
+                    next_action = np.random.randint(self.env.action_space.n)
+                else:
+                    next_action = np.argmax(Q[next_state])
+                
+                # Calculate TD error
+                if done:
+                    td_target = reward
+                else:
+                    td_target = reward + self.gamma * Q[next_state][next_action]
+                
+                td_error = td_target - Q[state][action]
+                
+                # Update eligibility trace
+                E[state][action] = E[state][action] + 1
+                
+                # Update all state-action pairs
+                for s in list(E.keys()):
+                    for a in range(self.env.action_space.n):
+                        Q[s][a] += self.alpha * td_error * E[s][a]
+                        E[s][a] *= self.gamma * self.lambda_param
+                
+                # Move to next state-action pair
+                state = next_state
+                action = next_action
+            
+            episode_rewards.append(total_reward)
+            episode_lengths.append(steps)
+            
+            # Decay epsilon
+            epsilon = max(0.01, epsilon * 0.995)
+            
+            if (episode + 1) % 200 == 0:
+                avg_reward = np.mean(episode_rewards[-200:])
+                print(f"Episode {episode + 1}: Avg reward = {avg_reward:.2f}")
+        
+        # Extract deterministic policy
+        policy = {}
+        for state in Q:
+            policy[state] = np.argmax(Q[state])
+        
+        return policy, Q, episode_rewards, episode_lengths
+```
+
+#### **6.3 The Great Comparison: DP, MC, and TD**
+
+```python
+def compare_rl_algorithms():
+    """Comprehensive comparison of RL algorithms"""
+    print("="*70)
+    print("COMPARING REINFORCEMENT LEARNING ALGORITHMS")
+    print("="*70)
+    
+    # Create a simple grid world for testing
+    class ComparisonEnv:
+        def __init__(self, size=5):
+            self.size = size
+            self.goal = (size-1, size-1)
+            self.start = (0, 0)
+            self.current = self.start
+            
+            # Actions: 0=up, 1=right, 2=down, 3=left
+            self.actions = [0, 1, 2, 3]
+            self.action_deltas = {
+                0: (-1, 0),
+                1: (0, 1),
+                2: (1, 0),
+                3: (0, -1)
+            }
+        
+        def reset(self):
+            self.current = self.start
+            return self.current
+        
+        def step(self, action):
+            r, c = self.current
+            dr, dc = self.action_deltas[action]
+            
+            new_r = max(0, min(self.size-1, r + dr))
+            new_c = max(0, min(self.size-1, c + dc))
+            
+            self.current = (new_r, new_c)
+            
+            # Rewards
+            if self.current == self.goal:
+                reward = 10
+                done = True
+            else:
+                reward = -1  # Step penalty
+                done = False
+            
+            return self.current, reward, done
+        
+        @property
+        def action_space(self):
+            return type('ActionSpace', (), {'n': 4})()
+    
+    env = ComparisonEnv(size=5)
+    
+    print("\n1. TEST ENVIRONMENT:")
+    print(f"   Grid size: {env.size}×{env.size}")
+    print(f"   Start: {env.start}, Goal: {env.goal}")
+    print(f"   Step penalty: -1, Goal reward: +10")
+    
+    # Define a simple policy for prediction
+    def simple_policy(state):
+        """Move toward goal: right if column < goal column, else down"""
+        r, c = state
+        goal_r, goal_c = env.goal
+        
+        if c < goal_c:
+            return 1  # right
+        elif r < goal_r:
+            return 2  # down
+        else:
+            return 0  # up
+    
+    print("\n2. ALGORITHM COMPARISON:")
+    print("\n   A. Dynamic Programming (Value Iteration)")
+    print("      - Requires complete model (P and R)")
+    print("      - Updates all states simultaneously")
+    print("      - Guaranteed convergence to optimal")
+    
+    print("\n   B. Monte Carlo Methods")
+    print("      - Model-free: learns from episodes")
+    print("      - High variance, zero bias")
+    print("      - Must wait until end of episode")
+    
+    print("\n   C. Temporal Difference Learning")
+    print("      - Model-free: learns from transitions")
+    print("      - Low variance, some bias")
+    print("      - Updates after each step")
+    print("      - Bootstrapping: learns guess-from-guess")
+    
+    print("\n3. IMPLEMENTING AND COMPARING:")
+    
+    # Test TD prediction
+    print("\n   Testing TD(0) Prediction...")
+    td_learner = TemporalDifferenceLearning(env, gamma=0.9, alpha=0.1)
+    V_td = td_learner.td_prediction(simple_policy, num_episodes=1000)
+    
+    # Test Monte Carlo prediction for comparison
+    print("\n   Testing Monte Carlo Prediction...")
+    
+    class MonteCarloSimple:
+        def __init__(self, env, gamma=0.9):
+            self.env = env
+            self.gamma = gamma
+            self.V = defaultdict(float)
+            self.returns = defaultdict(list)
+        
+        def mc_prediction(self, policy, num_episodes=1000):
+            for episode in range(num_episodes):
+                # Generate episode
+                episode_history = []
+                state = env.reset()
+                done = False
+                
+                while not done:
+                    action = policy(state)
+                    next_state, reward, done = env.step(action)
+                    episode_history.append((state, action, reward))
+                    state = next_state
+                
+                # Calculate returns
+                G = 0
+                visited = set()
+                
+                for t in reversed(range(len(episode_history))):
+                    state, action, reward = episode_history[t]
+                    G = self.gamma * G + reward
+                    
+                    if state not in visited:
+                        visited.add(state)
+                        self.returns[state].append(G)
+                        self.V[state] = np.mean(self.returns[state])
+            
+            return self.V
+    
+    mc_learner = MonteCarloSimple(env, gamma=0.9)
+    V_mc = mc_learner.mc_prediction(simple_policy, num_episodes=1000)
+    
+    # Compare results
+    print("\n4. COMPARISON RESULTS:")
+    print("\n   Value estimates for start state (0,0):")
+    print(f"   TD(0): {V_td.get((0,0), 0):.3f}")
+    print(f"   Monte Carlo: {V_mc.get((0,0), 0):.3f}")
+    
+    # Theoretical optimal value (for comparison)
+    print("\n   Theoretical optimal (shortest path):")
+    print("   Shortest path: 8 steps (7 right + 1 down)")
+    print("   Reward: 7×(-1) + 10 = 3")
+    print("   Discounted: -1 -0.9 -0.81 -0.73 -0.66 -0.59 -0.53 + 10×0.48 = 1.68")
+    
+    print("\n5. CONTROL ALGORITHMS COMPARISON:")
+    
+    # Test different control algorithms
+    print("\n   Testing SARSA (on-policy TD control)...")
+    policy_sarsa, Q_sarsa, rewards_sarsa, lengths_sarsa = td_learner.sarsa(
+        num_episodes=2000, epsilon=0.1
+    )
+    
+    print("\n   Testing Q-learning (off-policy TD control)...")
+    policy_q, Q_q, rewards_q, lengths_q = td_learner.q_learning(
+        num_episodes=2000, epsilon=0.1
+    )
+    
+    print("\n   Testing Expected SARSA...")
+    policy_expected, Q_expected, rewards_expected, lengths_expected = td_learner.expected_sarsa(
+        num_episodes=2000, epsilon=0.1
+    )
+    
+    # Plot comparison
+    plt.figure(figsize=(15, 10))
+    
+    # Learning curves
+    plt.subplot(2, 3, 1)
+    window = 50
+    sarsa_smooth = np.convolve(rewards_sarsa, np.ones(window)/window, mode='valid')
+    q_smooth = np.convolve(rewards_q, np.ones(window)/window, mode='valid')
+    expected_smooth = np.convolve(rewards_expected, np.ones(window)/window, mode='valid')
+    
+    plt.plot(sarsa_smooth, label='SARSA', alpha=0.8)
+    plt.plot(q_smooth, label='Q-learning', alpha=0.8)
+    plt.plot(expected_smooth, label='Expected SARSA', alpha=0.8)
+    plt.xlabel('Episode')
+    plt.ylabel('Average Reward (50-episode window)')
+    plt.title('Learning Curves Comparison')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # Final performance
+    plt.subplot(2, 3, 2)
+    final_rewards = [
+        np.mean(rewards_sarsa[-100:]),
+        np.mean(rewards_q[-100:]),
+        np.mean(rewards_expected[-100:])
+    ]
+    algorithms = ['SARSA', 'Q-learning', 'Expected SARSA']
+    colors = ['blue', 'red', 'green']
+    
+    bars = plt.bar(algorithms, final_rewards, color=colors, alpha=0.7)
+    plt.ylabel('Average Reward (last 100 episodes)')
+    plt.title('Final Performance Comparison')
+    
+    # Add value labels on bars
+    for bar, reward in zip(bars, final_rewards):
+        plt.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.1,
+                f'{reward:.2f}', ha='center', va='bottom')
+    
+    # Episode lengths
+    plt.subplot(2, 3, 3)
+    final_lengths = [
+        np.mean(lengths_sarsa[-100:]),
+        np.mean(lengths_q[-100:]),
+        np.mean(lengths_expected[-100:])
+    ]
+    
+    bars = plt.bar(algorithms, final_lengths, color=colors, alpha=0.7)
+    plt.ylabel('Average Steps (last 100 episodes)')
+    plt.title('Efficiency Comparison')
+    
+    # Add value labels
+    for bar, length in zip(bars, final_lengths):
+        plt.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.1,
+                f'{length:.1f}', ha='center', va='bottom')
+    
+    # Q-value distributions
+    plt.subplot(2, 3, 4)
+    q_values = []
+    for Q_dict, label in [(Q_sarsa, 'SARSA'), (Q_q, 'Q-learning'), (Q_expected, 'Expected SARSA')]:
+        values = []
+        for state in Q_dict:
+            values.extend(Q_dict[state])
+        q_values.append(values)
+    
+    plt.boxplot(q_values, labels=algorithms)
+    plt.ylabel('Q-value')
+    plt.title('Q-value Distribution')
+    plt.grid(True, alpha=0.3)
+    
+    # Convergence speed
+    plt.subplot(2, 3, 5)
+    convergence_points = []
+    
+    for rewards, label in [(rewards_sarsa, 'SARSA'), (rewards_q, 'Q-learning'), (rewards_expected, 'Expected SARSA')]:
+        target = final_rewards[algorithms.index(label)] * 0.9  # 90% of final performance
+        for i in range(len(rewards)):
+            if np.mean(rewards[max(0, i-49):i+1]) >= target:
+                convergence_points.append(i)
+                break
+    
+    bars = plt.bar(algorithms, convergence_points, color=colors, alpha=0.7)
+    plt.ylabel('Episodes to 90% convergence')
+    plt.title('Convergence Speed')
+    
+    for bar, point in zip(bars, convergence_points):
+        plt.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 10,
+                f'{point}', ha='center', va='bottom')
+    
+    # Policy visualization (heatmap)
+    plt.subplot(2, 3, 6)
+    
+    def create_policy_grid(policy):
+        grid = np.zeros((env.size, env.size))
+        for r in range(env.size):
+            for c in range(env.size):
+                state = (r, c)
+                if state in policy:
+                    grid[r, c] = policy[state]
+                else:
+                    grid[r, c] = -1
+        return grid
+    
+    policy_grid = create_policy_grid(policy_q)
+    im = plt.imshow(policy_grid, cmap='viridis', interpolation='nearest')
+    plt.colorbar(im, label='Action (0-3)')
+    plt.title('Q-learning Policy (example)')
+    plt.xlabel('Column')
+    plt.ylabel('Row')
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n6. KEY DIFFERENCES:")
+    print("\n   SARSA (on-policy):")
+    print("   - Learns Q-values for the policy being followed")
+    print("   - More conservative (accounts for exploration)")
+    print("   - Better for stochastic environments")
+    
+    print("\n   Q-learning (off-policy):")
+    print("   - Learns optimal Q-values directly")
+    print("   - More aggressive (always assumes optimal action next)")
+    print("   - Can be more efficient but may overestimate")
+    
+    print("\n   Expected SARSA:")
+    print("   - Takes expectation over next actions")
+    print("   - Reduces variance compared to SARSA")
+    print("   - Can be used on-policy or off-policy")
+    
+    print("\n7. PRACTICAL RECOMMENDATIONS:")
+    print("   - Use SARSA when exploration affects next action")
+    print("   - Use Q-learning for deterministic environments")
+    print("   - Use Expected SARSA to reduce variance")
+    print("   - TD methods generally faster than Monte Carlo")
+    print("   - Eligibility traces (TD(λ)) can speed up learning")
+    
+    return {
+        'SARSA': (policy_sarsa, rewards_sarsa, lengths_sarsa),
+        'Q-learning': (policy_q, rewards_q, lengths_q),
+        'Expected SARSA': (policy_expected, rewards_expected, lengths_expected)
+    }
+
+# Run the comparison
+comparison_results = compare_rl_algorithms()
+```
+
+#### **6.4 n-step TD Methods**
+
+```python
+class NStepTD:
+    """n-step TD methods"""
+    
+    def __init__(self, env, gamma=0.9, alpha=0.1):
+        self.env = env
+        self.gamma = gamma
+        self.alpha = alpha
+    
+    def n_step_td_prediction(self, policy, n=3, num_episodes=1000):
+        """
+        n-step TD prediction
+        """
+        V = defaultdict(float)
+        
+        for episode in range(num_episodes):
+            # Initialize
+            states = [self.env.reset()]
+            rewards = [0]
+            
+            T = float('inf')
+            t = 0
+            
+            while True:
+                if t < T:
+                    # Take action
+                    state = states[t]
+                    if isinstance(policy, dict):
+                        action = policy.get(state, 0)
+                    else:
+                        action = policy(state)
+                    
+                    next_state, reward, done = self.env.step(action)
+                    
+                    # Store
+                    states.append(next_state)
+                    rewards.append(reward)
+                    
+                    if done:
+                        T = t + 1
+                
+                # Update time of interest
+                tau = t - n + 1
+                
+                if tau >= 0:
+                    # Calculate n-step return
+                    G = 0
+                    for i in range(tau + 1, min(tau + n, T) + 1):
+                        G += (self.gamma ** (i - tau - 1)) * rewards[i]
+                    
+                    if tau + n < T:
+                        G += (self.gamma ** n) * V[states[tau + n]]
+                    
+                    # Update value
+                    V[states[tau]] += self.alpha * (G - V[states[tau]])
+                
+                if tau == T - 1:
+                    break
+                
+                t += 1
+        
+        return V
+    
+    def n_step_sarsa(self, n=3, num_episodes=2000, epsilon=0.1):
+        """
+        n-step SARSA algorithm
+        """
+        Q = defaultdict(lambda: np.zeros(self.env.action_space.n))
+        
+        episode_rewards = []
+        
+        for episode in range(num_episodes):
+            # Initialize
+            states = [self.env.reset()]
+            actions = []
+            rewards = [0]
+            
+            # Choose initial action
+            state = states[0]
+            if np.random.random() < epsilon:
+                action = np.random.randint(self.env.action_space.n)
+            else:
+                action = np.argmax(Q[state])
+            actions.append(action)
+            
+            T = float('inf')
+            t = 0
+            
+            while True:
+                if t < T:
+                    # Take action
+                    next_state, reward, done = self.env.step(actions[t])
+                    
+                    # Store
+                    states.append(next_state)
+                    rewards.append(reward)
+                    
+                    if done:
+                        T = t + 1
+                    else:
+                        # Choose next action
+                        if np.random.random() < epsilon:
+                            next_action = np.random.randint(self.env.action_space.n)
+                        else:
+                            next_action = np.argmax(Q[next_state])
+                        actions.append(next_action)
+                
+                # Update time
+                tau = t - n + 1
+                
+                if tau >= 0:
+                    # Calculate n-step return
+                    G = 0
+                    for i in range(tau + 1, min(tau + n, T) + 1):
+                        G += (self.gamma ** (i - tau - 1)) * rewards[i]
+                    
+                    if tau + n < T:
+                        state_tau_n = states[tau + n]
+                        action_tau_n = actions[tau + n]
+                        G += (self.gamma ** n) * Q[state_tau_n][action_tau_n]
+                    
+                    # Update Q-value
+                    state_tau = states[tau]
+                    action_tau = actions[tau]
+                    Q[state_tau][action_tau] += self.alpha * (G - Q[state_tau][action_tau])
+                
+                if tau == T - 1:
+                    break
+                
+                t += 1
+            
+            # Calculate episode reward
+            episode_reward = sum(rewards[1:])  # rewards[0] is 0
+            episode_rewards.append(episode_reward)
+            
+            # Decay epsilon
+            epsilon = max(0.01, epsilon * 0.995)
+        
+        # Extract policy
+        policy = {}
+        for state in Q:
+            policy[state] = np.argmax(Q[state])
+        
+        return policy, Q, episode_rewards
+    
+    def tree_backup(self, n=3, num_episodes=2000, epsilon=0.1):
+        """
+        Tree Backup algorithm (n-step off-policy without importance sampling)
+        """
+        Q = defaultdict(lambda: np.zeros(self.env.action_space.n))
+        
+        episode_rewards = []
+        
+        for episode in range(num_episodes):
+            # Initialize
+            states = [self.env.reset()]
+            actions = []
+            rewards = [0]
+            
+            # Choose initial action
+            state = states[0]
+            if np.random.random() < epsilon:
+                action = np.random.randint(self.env.action_space.n)
+            else:
+                action = np.argmax(Q[state])
+            actions.append(action)
+            
+            T = float('inf')
+            t = 0
+            
+            while True:
+                if t < T:
+                    # Take action
+                    next_state, reward, done = self.env.step(actions[t])
+                    
+                    # Store
+                    states.append(next_state)
+                    rewards.append(reward)
+                    
+                    if done:
+                        T = t + 1
+                    else:
+                        # Choose next action
+                        if np.random.random() < epsilon:
+                            next_action = np.random.randint(self.env.action_space.n)
+                        else:
+                            next_action = np.argmax(Q[next_state])
+                        actions.append(next_action)
+                
+                # Update time
+                tau = t - n + 1
+                
+                if tau >= 0:
+                    if t + 1 >= T:
+                        G = rewards[T]
+                    else:
+                        # Calculate expected value for next state
+                        next_state = states[tau + 1]
+                        next_action = actions[tau + 1]
+                        
+                        # Probability of greedy action
+                        max_q = np.max(Q[next_state])
+                        n_max = np.sum(Q[next_state] == max_q)
+                        greedy_prob = 1 - epsilon + epsilon / n_max if n_max > 0 else 0
+                        non_greedy_prob = epsilon / self.env.action_space.n
+                        
+                        # Calculate expected Q-value
+                        expected_q = 0
+                        for a in range(self.env.action_space.n):
+                            if Q[next_state][a] == max_q:
+                                prob = greedy_prob
+                            else:
+                                prob = non_greedy_prob
+                            expected_q += prob * Q[next_state][a]
+                        
+                        G = rewards[tau + 1] + self.gamma * expected_q
+                    
+                    # Backup through tree
+                    for k in range(min(t, T-1), tau, -1):
+                        state_k = states[k]
+                        action_k = actions[k]
+                        
+                        # Calculate expected value for state_k
+                        max_q = np.max(Q[state_k])
+                        n_max = np.sum(Q[state_k] == max_q)
+                        greedy_prob = 1 - epsilon + epsilon / n_max if n_max > 0 else 0
+                        non_greedy_prob = epsilon / self.env.action_space.n
+                        
+                        expected_q = 0
+                        for a in range(self.env.action_space.n):
+                            if a != action_k:
+                                if Q[state_k][a] == max_q:
+                                    prob = greedy_prob
+                                else:
+                                    prob = non_greedy_prob
+                                expected_q += prob * Q[state_k][a]
+                        
+                        G = rewards[k] + self.gamma * expected_q
+                    
+                    # Update Q-value
+                    state_tau = states[tau]
+                    action_tau = actions[tau]
+                    Q[state_tau][action_tau] += self.alpha * (G - Q[state_tau][action_tau])
+                
+                if tau == T - 1:
+                    break
+                
+                t += 1
+            
+            episode_rewards.append(sum(rewards[1:]))
+            epsilon = max(0.01, epsilon * 0.995)
+        
+        policy = {}
+        for state in Q:
+            policy[state] = np.argmax(Q[state])
+        
+        return policy, Q, episode_rewards
+```
+
+#### **6.5 Chapter Project: Cliff Walking**
+
+```python
+def cliff_walking_project():
+    """Cliff Walking environment for TD learning comparison"""
+    print("="*70)
+    print("CLIFF WALKING PROJECT")
+    print("="*70)
+    
+    class CliffWalkingEnv:
+        """Cliff Walking environment from Sutton & Barto"""
+        
+        def __init__(self, width=12, height=4):
+            self.width = width
+            self.height = height
+            
+            # Start position (bottom-left)
+            self.start = (height-1, 0)
+            
+            # Goal position (bottom-right)
+            self.goal = (height-1, width-1)
+            
+            # Cliff positions (all cells in bottom row except start and goal)
+            self.cliff = [(height-1, c) for c in range(1, width-1)]
+            
+            # Current position
+            self.position = list(self.start)
+            
+            # Actions: 0=up, 1=right, 2=down, 3=left
+            self.actions = [0, 1, 2, 3]
+            self.action_deltas = {
+                0: (-1, 0),
+                1: (0, 1),
+                2: (1, 0),
+                3: (0, -1)
+            }
+            
+            # For compatibility with TD learning class
+            self.action_space = type('ActionSpace', (), {'n': 4})()
+        
+        def reset(self):
+            """Reset to start position"""
+            self.position = list(self.start)
+            return tuple(self.position)
+        
+        def step(self, action):
+            """Take action"""
+            r, c = self.position
+            dr, dc = self.action_deltas[action]
+            
+            # Move
+            new_r = max(0, min(self.height-1, r + dr))
+            new_c = max(0, min(self.width-1, c + dc))
+            
+            self.position = [new_r, new_c]
+            current_pos = tuple(self.position)
+            
+            # Check for cliff
+            if current_pos in self.cliff:
+                # Fall off cliff
+                reward = -100
+                self.position = list(self.start)  # Reset to start
+                done = False  # Not terminal, just reset
+            elif current_pos == self.goal:
+                # Reached goal
+                reward = 0  # No penalty for reaching goal
+                done = True
+            else:
+                # Normal step
+                reward = -1  # Step penalty
+                done = False
+            
+            return tuple(self.position), reward, done
+        
+        def render(self):
+            """Render current state"""
+            grid = [['.' for _ in range(self.width)] for _ in range(self.height)]
+            
+            # Mark cliff
+            for r, c in self.cliff:
+                grid[r][c] = 'C'  # Cliff
+            
+            # Mark start and goal
+            grid[self.start[0]][self.start[1]] = 'S'
+            grid[self.goal[0]][self.goal[1]] = 'G'
+            
+            # Mark agent
+            r, c = self.position
+            if (r, c) != self.start and (r, c) != self.goal and (r, c) not in self.cliff:
+                grid[r][c] = 'A'
+            
+            # Print
+            print("Cliff Walking Environment:")
+            print("S = Start, G = Goal, C = Cliff, A = Agent, . = Safe")
+            print("+" + "-" * (2*self.width + 1) + "+")
+            
+            for row in grid:
+                print("| " + " ".join(row) + " |")
+            
+            print("+" + "-" * (2*self.width + 1) + "+")
+            print(f"Position: {self.position}")
+    
+    print("\n1. CREATING CLIFF WALKING ENVIRONMENT...")
+    env = CliffWalkingEnv(width=12, height=4)
+    
+    print("\n2. ENVIRONMENT LAYOUT:")
+    env.render()
+    
+    print("\n3. THE DILEMMA:")
+    print("   Safe path: Go up, right across top, then down")
+    print("   Risky path: Walk along edge of cliff")
+    print("   Optimal depends on learning algorithm!")
+    
+    print("\n4. TESTING DIFFERENT TD ALGORITHMS...")
+    
+    # Create TD learner
+    td_learner = TemporalDifferenceLearning(env, gamma=1.0, alpha=0.1)
+    
+    # Test SARSA (on-policy)
+    print("\n   A. SARSA (on-policy)...")
+    policy_sarsa, Q_sarsa, rewards_sarsa, lengths_sarsa = td_learner.sarsa(
+        num_episodes=500, epsilon=0.1
+    )
+    
+    # Test Q-learning (off-policy)
+    print("\n   B. Q-learning (off-policy)...")
+    policy_q, Q_q, rewards_q, lengths_q = td_learner.q_learning(
+        num_episodes=500, epsilon=0.1
+    )
+    
+    # Test Expected SARSA
+    print("\n   C. Expected SARSA...")
+    policy_expected, Q_expected, rewards_expected, lengths_expected = td_learner.expected_sarsa(
+        num_episodes=500, epsilon=0.1
+    )
+    
+    print("\n5. RESULTS ANALYSIS:")
+    
+    # Calculate statistics
+    def calculate_path_stats(policy):
+        """Calculate statistics for a given policy"""
+        env_test = CliffWalkingEnv(width=12, height=4)
+        num_tests = 100
+        rewards = []
+        cliff_falls = []
+        paths = []
+        
+        for test in range(num_tests):
+            state = env_test.reset()
+            path = [state]
+            total_reward = 0
+            cliff_count = 0
+            done = False
+            
+            while not done and len(path) < 100:
+                if state in policy:
+                    action = policy[state]
+                else:
+                    action = np.random.randint(4)
+                
+                state, reward, done = env_test.step(action)
+                path.append(state)
+                total_reward += reward
+                
+                if tuple(state) in env_test.cliff:
+                    cliff_count += 1
+            
+            rewards.append(total_reward)
+            cliff_falls.append(cliff_count)
+            paths.append(path)
+        
+        return {
+            'avg_reward': np.mean(rewards),
+            'std_reward': np.std(rewards),
+            'avg_cliff_falls': np.mean(cliff_falls),
+            'avg_path_length': np.mean([len(p) for p in paths]),
+            'paths': paths
+        }
+    
+    stats_sarsa = calculate_path_stats(policy_sarsa)
+    stats_q = calculate_path_stats(policy_q)
+    stats_expected = calculate_path_stats(policy_expected)
+    
+    print("\n   Performance Statistics (100 test episodes):")
+    print("\n   Algorithm     | Avg Reward | Cliff Falls | Path Length")
+    print("   " + "-"*48)
+    print(f"   SARSA         | {stats_sarsa['avg_reward']:10.2f} | "
+          f"{stats_sarsa['avg_cliff_falls']:11.2f} | {stats_sarsa['avg_path_length']:11.2f}")
+    print(f"   Q-learning    | {stats_q['avg_reward']:10.2f} | "
+          f"{stats_q['avg_cliff_falls']:11.2f} | {stats_q['avg_path_length']:11.2f}")
+    print(f"   Expected SARSA| {stats_expected['avg_reward']:10.2f} | "
+          f"{stats_expected['avg_cliff_falls']:11.2f} | {stats_expected['avg_path_length']:11.2f}")
+    
+    print("\n6. VISUALIZING LEARNED POLICIES...")
+    
+    # Create policy visualization
+    def visualize_policy(policy, title):
+        """Visualize policy on cliff walking grid"""
+        fig, ax = plt.subplots(figsize=(12, 4))
+        
+        # Create grid
+        grid = np.zeros((env.height, env.width))
+        
+        # Mark different areas
+        for r in range(env.height):
+            for c in range(env.width):
+                pos = (r, c)
+                if pos == env.start:
+                    grid[r, c] = 0.8  # Start (light blue)
+                elif pos == env.goal:
+                    grid[r, c] = 0.6  # Goal (green)
+                elif pos in env.cliff:
+                    grid[r, c] = 0.2  # Cliff (red)
+                else:
+                    grid[r, c] = 0.4  # Safe (blue)
+        
+        # Show grid
+        im = ax.imshow(grid, cmap='tab20c', aspect='auto')
+        
+        # Add policy arrows
+        action_symbols = {0: '↑', 1: '→', 2: '↓', 3: '←'}
+        
+        for r in range(env.height):
+            for c in range(env.width):
+                pos = (r, c)
+                if pos in policy and pos not in env.cliff and pos != env.goal:
+                    action = policy[pos]
+                    symbol = action_symbols.get(action, '?')
+                    
+                    # Color based on safety
+                    if r == env.height - 1 and c > 0 and c < env.width - 1:
+                        color = 'white'  # Cliff edge
+                    else:
+                        color = 'black'
+                    
+                    ax.text(c, r, symbol, ha='center', va='center', 
+                           fontsize=10, fontweight='bold', color=color)
+        
+        ax.set_title(title)
+        ax.set_xlabel('Column')
+        ax.set_ylabel('Row')
+        ax.set_xticks(range(env.width))
+        ax.set_yticks(range(env.height))
+        
+        # Add legend
+        from matplotlib.patches import Patch
+        legend_elements = [
+            Patch(facecolor='lightblue', edgecolor='black', label='Start'),
+            Patch(facecolor='lightgreen', edgecolor='black', label='Goal'),
+            Patch(facecolor='lightcoral', edgecolor='black', label='Cliff'),
+            Patch(facecolor='skyblue', edgecolor='black', label='Safe')
+        ]
+        ax.legend(handles=legend_elements, loc='upper right')
+        
+        return fig, ax
+    
+    # Create comparison figure
+    fig, axes = plt.subplots(1, 3, figsize=(18, 6))
+    
+    for idx, (policy, title) in enumerate([
+        (policy_sarsa, 'SARSA Policy (On-policy)'),
+        (policy_q, 'Q-learning Policy (Off-policy)'),
+        (policy_expected, 'Expected SARSA Policy')
+    ]):
+        ax = axes[idx]
+        
+        # Create grid
+        grid = np.zeros((env.height, env.width))
+        
+        for r in range(env.height):
+            for c in range(env.width):
+                pos = (r, c)
+                if pos == env.start:
+                    grid[r, c] = 0.8
+                elif pos == env.goal:
+                    grid[r, c] = 0.6
+                elif pos in env.cliff:
+                    grid[r, c] = 0.2
+                else:
+                    grid[r, c] = 0.4
+        
+        ax.imshow(grid, cmap='tab20c', aspect='auto')
+        
+        # Add policy arrows
+        action_symbols = {0: '↑', 1: '→', 2: '↓', 3: '←'}
+        
+        for r in range(env.height):
+            for c in range(env.width):
+                pos = (r, c)
+                if pos in policy and pos not in env.cliff and pos != env.goal:
+                    action = policy[pos]
+                    symbol = action_symbols.get(action, '?')
+                    color = 'white' if r == env.height - 1 and c > 0 and c < env.width - 1 else 'black'
+                    ax.text(c, r, symbol, ha='center', va='center', 
+                           fontsize=10, fontweight='bold', color=color)
+        
+        ax.set_title(title)
+        ax.set_xlabel('Column')
+        ax.set_ylabel('Row')
+        ax.set_xticks(range(env.width))
+        ax.set_yticks(range(env.height))
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n7. LEARNING CURVES COMPARISON...")
+    
+    # Plot learning curves
+    plt.figure(figsize=(15, 5))
+    
+    # Raw rewards
+    plt.subplot(1, 3, 1)
+    plt.plot(rewards_sarsa, alpha=0.5, label='SARSA')
+    plt.plot(rewards_q, alpha=0.5, label='Q-learning')
+    plt.plot(rewards_expected, alpha=0.5, label='Expected SARSA')
+    plt.xlabel('Episode')
+    plt.ylabel('Reward')
+    plt.title('Raw Learning Curves')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # Smoothed rewards
+    plt.subplot(1, 3, 2)
+    window = 20
+    
+    sarsa_smooth = np.convolve(rewards_sarsa, np.ones(window)/window, mode='valid')
+    q_smooth = np.convolve(rewards_q, np.ones(window)/window, mode='valid')
+    expected_smooth = np.convolve(rewards_expected, np.ones(window)/window, mode='valid')
+    
+    plt.plot(sarsa_smooth, label='SARSA', linewidth=2)
+    plt.plot(q_smooth, label='Q-learning', linewidth=2)
+    plt.plot(expected_smooth, label='Expected SARSA', linewidth=2)
+    plt.xlabel('Episode')
+    plt.ylabel('Average Reward (20-episode window)')
+    plt.title('Smoothed Learning Curves')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # Path lengths
+    plt.subplot(1, 3, 3)
+    length_smooth_sarsa = np.convolve(lengths_sarsa, np.ones(window)/window, mode='valid')
+    length_smooth_q = np.convolve(lengths_q, np.ones(window)/window, mode='valid')
+    length_smooth_expected = np.convolve(lengths_expected, np.ones(window)/window, mode='valid')
+    
+    plt.plot(length_smooth_sarsa, label='SARSA', linewidth=2)
+    plt.plot(length_smooth_q, label='Q-learning', linewidth=2)
+    plt.plot(length_smooth_expected, label='Expected SARSA', linewidth=2)
+    plt.xlabel('Episode')
+    plt.ylabel('Average Path Length')
+    plt.title('Convergence of Path Length')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n8. KEY INSIGHTS FROM CLIFF WALKING:")
+    
+    print("\n   SARSA (On-policy):")
+    print("   - Learns safe path away from cliff")
+    print("   - Accounts for exploration (epsilon-greedy)")
+    print("   - More conservative but safer")
+    
+    print("\n   Q-learning (Off-policy):")
+    print("   - Learns optimal (shortest) path")
+    print("   - May walk along cliff edge")
+    print("   - Can fall off cliff during exploration")
+    print("   - More efficient but riskier")
+    
+    print("\n   Expected SARSA:")
+    print("   - Compromise between SARSA and Q-learning")
+    print("   - Takes expectation over possible next actions")
+    print("   - Often best of both worlds")
+    
+    print("\n9. PRACTICAL IMPLICATIONS:")
+    print("   - Use on-policy methods (SARSA) for safety-critical applications")
+    print("   - Use off-policy methods (Q-learning) for maximum efficiency")
+    print("   - Consider Expected SARSA for balanced performance")
+    print("   - The choice depends on exploration strategy and risk tolerance")
+    
+    return {
+        'env': env,
+        'SARSA': (policy_sarsa, rewards_sarsa, stats_sarsa),
+        'Q-learning': (policy_q, rewards_q, stats_q),
+        'Expected SARSA': (policy_expected, rewards_expected, stats_expected)
+    }
+
+# Run Cliff Walking project
+cliff_results = cliff_walking_project()
+```
+
+**Chapter 6 Key Takeaways:**
+
+1. **TD Learning Combines MC and DP:**
+   - Like MC: Model-free, learns from experience
+   - Like DP: Bootstraps, updates estimates from other estimates
+
+2. **TD(0) Update:**
+   ```
+   V(s) ← V(s) + α[r + γV(s') - V(s)]
+   ```
+   - α: Learning rate
+   - r + γV(s'): TD target
+   - r + γV(s') - V(s): TD error
+
+3. **SARSA vs Q-learning:**
+   - **SARSA (on-policy):** `Q(s,a) ← Q(s,a) + α[r + γQ(s',a') - Q(s,a)]`
+   - **Q-learning (off-policy):** `Q(s,a) ← Q(s,a) + α[r + γ max_a' Q(s',a') - Q(s,a)]`
+   - SARSA learns the policy being followed
+   - Q-learning learns the optimal policy directly
+
+4. **Expected SARSA:**
+   - Takes expectation over next actions
+   - Reduces variance compared to SARSA
+   - Can be on-policy or off-policy
+
+5. **TD(λ) and Eligibility Traces:**
+   - λ = 0: Pure TD(0)
+   - λ = 1: Monte Carlo
+   - 0 < λ < 1: Intermediate, combines MC and TD
+   - Eligibility traces credit recent states
+
+6. **n-step Methods:**
+   - n = 1: TD(0)
+   - n = ∞: Monte Carlo
+   - Intermediate n: Tradeoff between bias and variance
+
+7. **Practical Considerations:**
+   - On-policy methods safer for exploration
+   - Off-policy methods more efficient
+   - Expected SARSA often provides best balance
+   - TD methods converge faster than MC in practice
+
+---
