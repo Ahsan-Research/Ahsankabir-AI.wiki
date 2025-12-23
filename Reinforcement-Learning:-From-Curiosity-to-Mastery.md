@@ -3056,3 +3056,1125 @@ if __name__ == "__main__":
 - DP is powerful for planning but impractical for large/unknown environments
 
 ---
+
+# **Reinforcement Learning: From Curiosity to Mastery**
+## **A Complete Beginner's Guide**
+
+*Continuing from Chapter 4...*
+
+---
+
+## **PART II: CLASSICAL METHODS - LEARNING BY INTERACTION**
+
+### **CHAPTER 5: Monte Carlo Methods: Learning from Experience**
+
+#### **5.1 The Essence of Monte Carlo Learning**
+
+**Analogy: Learning to Bake Without a Recipe**
+Imagine learning to bake cookies through trial and error:
+- **DP approach:** Read all baking theory first, calculate exact oven times
+- **MC approach:** Actually bake cookies, taste them, learn what works
+
+**Monte Carlo Principle:** Learn from complete episodes of experience.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from collections import defaultdict
+
+class MonteCarloLearning:
+    """Monte Carlo methods for RL"""
+    
+    def __init__(self, env, gamma=0.9):
+        self.env = env
+        self.gamma = gamma
+        
+        # Initialize value function and returns
+        self.V = defaultdict(float)  # State values
+        self.returns = defaultdict(list)  # Returns for each state
+        
+    def generate_episode(self, policy):
+        """Generate an episode following policy"""
+        episode = []
+        state = self.env.reset()
+        done = False
+        
+        while not done:
+            # Get action from policy
+            if isinstance(policy, dict):
+                # Deterministic policy
+                action = policy[state]
+            else:
+                # Stochastic policy function
+                action = policy(state)
+            
+            # Take action
+            next_state, reward, done = self.env.step(action)
+            
+            # Store transition
+            episode.append((state, action, reward))
+            state = next_state
+        
+        return episode
+    
+    def first_visit_mc_prediction(self, policy, num_episodes=1000):
+        """
+        First-visit MC prediction
+        Average returns following first visit to each state
+        """
+        for episode_num in range(num_episodes):
+            # Generate episode
+            episode = self.generate_episode(policy)
+            states_in_episode = [step[0] for step in episode]
+            rewards = [step[2] for step in episode]
+            
+            # Calculate returns
+            G = 0
+            visited_states = set()
+            
+            # Work backwards through episode
+            for t in reversed(range(len(episode))):
+                state, action, reward = episode[t]
+                
+                # Update return
+                G = self.gamma * G + reward
+                
+                # First-visit: only update if state not visited earlier in episode
+                if state not in visited_states:
+                    visited_states.add(state)
+                    self.returns[state].append(G)
+                    self.V[state] = np.mean(self.returns[state])
+            
+            if (episode_num + 1) % 100 == 0:
+                print(f"Episode {episode_num + 1}/{num_episodes}")
+        
+        return self.V
+    
+    def every_visit_mc_prediction(self, policy, num_episodes=1000):
+        """
+        Every-visit MC prediction
+        Average returns following every visit to each state
+        """
+        for episode_num in range(num_episodes):
+            episode = self.generate_episode(policy)
+            rewards = [step[2] for step in episode]
+            
+            # Calculate returns
+            G = 0
+            
+            # Work backwards
+            for t in reversed(range(len(episode))):
+                state, action, reward = episode[t]
+                
+                # Update return
+                G = self.gamma * G + reward
+                
+                # Every-visit: update on every visit
+                self.returns[state].append(G)
+                self.V[state] = np.mean(self.returns[state])
+        
+        return self.V
+    
+    def mc_exploring_starts(self, num_episodes=10000, epsilon=0.1):
+        """
+        Monte Carlo with Exploring Starts
+        For control (finding optimal policy)
+        """
+        # Initialize Q-function and policy
+        Q = defaultdict(lambda: np.zeros(self.env.action_space.n))
+        policy = defaultdict(lambda: np.random.randint(self.env.action_space.n))
+        
+        # Keep track of returns
+        returns = defaultdict(list)
+        
+        for episode_num in range(num_episodes):
+            # Exploring start: random initial state-action pair
+            state = self.env.reset()
+            
+            # Generate episode with exploring starts
+            episode = []
+            done = False
+            
+            while not done:
+                # Epsilon-greedy action selection
+                if np.random.random() < epsilon:
+                    action = np.random.randint(self.env.action_space.n)
+                else:
+                    action = np.argmax(Q[state])
+                
+                next_state, reward, done = self.env.step(action)
+                episode.append((state, action, reward))
+                state = next_state
+            
+            # Process episode
+            G = 0
+            visited_state_actions = set()
+            
+            # Work backwards through episode
+            for t in reversed(range(len(episode))):
+                state, action, reward = episode[t]
+                G = self.gamma * G + reward
+                
+                # First-visit for state-action pairs
+                if (state, action) not in visited_state_actions:
+                    visited_state_actions.add((state, action))
+                    returns[(state, action)].append(G)
+                    Q[state][action] = np.mean(returns[(state, action)])
+                    
+                    # Update policy (greedy)
+                    policy[state] = np.argmax(Q[state])
+        
+        return policy, Q
+```
+
+#### **5.2 MC Prediction: Estimating Value Functions**
+
+**First-Visit vs Every-Visit MC:**
+
+```python
+def compare_mc_methods():
+    """Compare first-visit and every-visit MC"""
+    # Simple environment
+    class SimpleEnv:
+        def __init__(self):
+            self.states = ['A', 'B', 'C', 'Terminal']
+            self.current_state = 'A'
+        
+        def reset(self):
+            self.current_state = 'A'
+            return self.current_state
+        
+        def step(self, action):
+            """Simple deterministic transitions"""
+            transitions = {
+                'A': {'right': 'B', 'down': 'C'},
+                'B': {'right': 'Terminal', 'down': 'C'},
+                'C': {'right': 'Terminal', 'up': 'A'},
+                'Terminal': {}
+            }
+            
+            if self.current_state == 'Terminal':
+                return self.current_state, 0, True
+            
+            # Simple deterministic policy: always go right
+            action = 'right'
+            next_state = transitions[self.current_state][action]
+            
+            # Rewards
+            rewards = {
+                ('A', 'right', 'B'): 1,
+                ('B', 'right', 'Terminal'): 10,
+                ('C', 'right', 'Terminal'): 5
+            }
+            
+            reward = rewards.get((self.current_state, action, next_state), 0)
+            self.current_state = next_state
+            
+            done = (next_state == 'Terminal')
+            return next_state, reward, done
+    
+    env = SimpleEnv()
+    mc = MonteCarloLearning(env, gamma=0.9)
+    
+    # Fixed policy: always go right
+    policy = {'A': 'right', 'B': 'right', 'C': 'right'}
+    
+    print("="*60)
+    print("COMPARING MONTE CARLO PREDICTION METHODS")
+    print("="*60)
+    
+    # First-visit MC
+    print("\n1. First-Visit MC Prediction:")
+    V_first_visit = mc.first_visit_mc_prediction(policy, num_episodes=1000)
+    print(f"   V(A) = {V_first_visit.get('A', 0):.3f}")
+    print(f"   V(B) = {V_first_visit.get('B', 0):.3f}")
+    print(f"   V(C) = {V_first_visit.get('C', 0):.3f}")
+    
+    # Reset for every-visit
+    mc.V = defaultdict(float)
+    mc.returns = defaultdict(list)
+    
+    # Every-visit MC
+    print("\n2. Every-Visit MC Prediction:")
+    V_every_visit = mc.every_visit_mc_prediction(policy, num_episodes=1000)
+    print(f"   V(A) = {V_every_visit.get('A', 0):.3f}")
+    print(f"   V(B) = {V_every_visit.get('B', 0):.3f}")
+    print(f"   V(C) = {V_every_visit.get('C', 0):.3f}")
+    
+    # Theoretical values (for comparison)
+    print("\n3. Theoretical Values (for comparison):")
+    print("   From A: A→B (1) then B→Terminal (10)")
+    print("   Return = 1 + 0.9×10 = 10.0")
+    print("   From B: B→Terminal (10)")
+    print("   Return = 10.0")
+    print("   From C: C→Terminal (5)")
+    print("   Return = 5.0")
+    
+    return V_first_visit, V_every_visit
+
+# Run comparison
+V_first, V_every = compare_mc_methods()
+```
+
+#### **5.3 MC Control: Finding Optimal Policies**
+
+**On-Policy vs Off-Policy Learning:**
+
+```python
+class MonteCarloControl:
+    """Monte Carlo control methods"""
+    
+    def __init__(self, env, gamma=0.9):
+        self.env = env
+        self.gamma = gamma
+        self.n_actions = env.action_space.n
+        
+    def create_epsilon_greedy_policy(self, Q, epsilon):
+        """Create epsilon-greedy policy based on Q-values"""
+        def policy(state):
+            if np.random.random() < epsilon:
+                # Explore: random action
+                return np.random.randint(self.n_actions)
+            else:
+                # Exploit: best action
+                return np.argmax(Q[state])
+        return policy
+    
+    def on_policy_mc_control(self, num_episodes=10000, epsilon=0.1):
+        """
+        On-policy MC control with epsilon-greedy policy
+        """
+        # Initialize
+        Q = defaultdict(lambda: np.zeros(self.n_actions))
+        returns = defaultdict(list)
+        
+        # Create initial policy
+        policy = self.create_epsilon_greedy_policy(Q, epsilon)
+        
+        # Track performance
+        rewards_history = []
+        
+        for episode_num in range(num_episodes):
+            # Generate episode
+            episode = []
+            state = self.env.reset()
+            done = False
+            
+            while not done:
+                action = policy(state)
+                next_state, reward, done = self.env.step(action)
+                episode.append((state, action, reward))
+                state = next_state
+            
+            # Calculate returns and update Q-values
+            G = 0
+            visited_state_actions = set()
+            
+            # Work backwards through episode
+            for t in reversed(range(len(episode))):
+                state, action, reward = episode[t]
+                G = self.gamma * G + reward
+                
+                # First-visit MC
+                if (state, action) not in visited_state_actions:
+                    visited_state_actions.add((state, action))
+                    returns[(state, action)].append(G)
+                    Q[state][action] = np.mean(returns[(state, action)])
+            
+            # Track performance
+            total_reward = sum([step[2] for step in episode])
+            rewards_history.append(total_reward)
+            
+            # Decay epsilon over time
+            epsilon = max(0.01, epsilon * 0.995)
+            
+            if (episode_num + 1) % 1000 == 0:
+                avg_reward = np.mean(rewards_history[-1000:])
+                print(f"Episode {episode_num + 1}: Avg reward (last 1000) = {avg_reward:.2f}")
+        
+        # Extract deterministic policy from Q-values
+        deterministic_policy = {}
+        for state in Q:
+            deterministic_policy[state] = np.argmax(Q[state])
+        
+        return deterministic_policy, Q, rewards_history
+    
+    def off_policy_mc_control(self, num_episodes=10000, epsilon=0.1):
+        """
+        Off-policy MC control using importance sampling
+        Target policy: greedy
+        Behavior policy: epsilon-greedy
+        """
+        # Initialize Q-function
+        Q = defaultdict(lambda: np.zeros(self.n_actions))
+        C = defaultdict(float)  # Cumulative sum of weights
+        
+        # Behavior policy (epsilon-greedy)
+        def behavior_policy(state):
+            if np.random.random() < epsilon:
+                return np.random.randint(self.n_actions)
+            else:
+                return np.argmax(Q[state])
+        
+        # Target policy (greedy)
+        def target_policy(state):
+            return np.argmax(Q[state])
+        
+        rewards_history = []
+        
+        for episode_num in range(num_episodes):
+            # Generate episode using behavior policy
+            episode = []
+            state = self.env.reset()
+            done = False
+            
+            while not done:
+                action = behavior_policy(state)
+                next_state, reward, done = self.env.step(action)
+                episode.append((state, action, reward))
+                state = next_state
+            
+            # Calculate importance sampling weights
+            G = 0
+            W = 1.0  # Importance sampling ratio
+            
+            # Work backwards through episode
+            for t in reversed(range(len(episode))):
+                state, action, reward = episode[t]
+                G = self.gamma * G + reward
+                
+                # Update cumulative sum
+                C[(state, action)] += W
+                
+                # Update Q-value
+                Q[state][action] += (W / C[(state, action)]) * (G - Q[state][action])
+                
+                # If action not greedy under target policy, break
+                if action != target_policy(state):
+                    break
+                
+                # Update importance sampling ratio
+                # For greedy target policy: probability = 1
+                # For epsilon-greedy behavior policy:
+                # P(action|state) = 1 - epsilon + epsilon/n_actions for greedy action
+                behavior_prob = 1 - epsilon + epsilon/self.n_actions
+                W = W * (1.0 / behavior_prob)
+            
+            # Track performance
+            total_reward = sum([step[2] for step in episode])
+            rewards_history.append(total_reward)
+            
+            # Decay epsilon
+            epsilon = max(0.01, epsilon * 0.995)
+        
+        # Extract deterministic policy
+        deterministic_policy = {}
+        for state in Q:
+            deterministic_policy[state] = np.argmax(Q[state])
+        
+        return deterministic_policy, Q, rewards_history
+```
+
+#### **5.4 Blackjack: A Classic MC Example**
+
+```python
+class BlackjackEnvironment:
+    """Blackjack environment for Monte Carlo learning"""
+    
+    def __init__(self):
+        self.reset()
+        
+    def reset(self):
+        """Reset game"""
+        self.player_hand = []
+        self.dealer_hand = []
+        
+        # Deal initial cards
+        self.player_hand.append(self._draw_card())
+        self.dealer_hand.append(self._draw_card())
+        self.player_hand.append(self._draw_card())
+        self.dealer_hand.append(self._draw_card())
+        
+        self.done = False
+        return self._get_state()
+    
+    def _draw_card(self):
+        """Draw a card (1-13, face cards = 10)"""
+        card = min(10, np.random.randint(1, 14))
+        return card
+    
+    def _get_state(self):
+        """Get current state"""
+        player_sum = sum(self.player_hand)
+        usable_ace = 1 in self.player_hand and player_sum <= 11
+        dealer_card = self.dealer_hand[0]  # Only first card is visible
+        
+        return (player_sum, usable_ace, dealer_card)
+    
+    def step(self, action):
+        """
+        Take action
+        0: stick (stop)
+        1: hit (draw another card)
+        """
+        if action == 0:  # stick
+            self.done = True
+            
+            # Dealer's turn
+            while sum(self.dealer_hand) < 17:
+                self.dealer_hand.append(self._draw_card())
+            
+            # Determine winner
+            player_sum = sum(self.player_hand)
+            dealer_sum = sum(self.dealer_hand)
+            
+            if player_sum > 21:  # Player bust
+                reward = -1
+            elif dealer_sum > 21:  # Dealer bust
+                reward = 1
+            elif player_sum > dealer_sum:  # Player wins
+                reward = 1
+            elif player_sum < dealer_sum:  # Dealer wins
+                reward = -1
+            else:  # Tie
+                reward = 0
+                
+        else:  # hit
+            self.player_hand.append(self._draw_card())
+            player_sum = sum(self.player_hand)
+            
+            if player_sum > 21:  # Bust
+                self.done = True
+                reward = -1
+            else:
+                reward = 0
+        
+        return self._get_state(), reward, self.done
+    
+    def get_possible_actions(self):
+        """Get valid actions"""
+        return [0, 1]  # Always can stick or hit
+    
+    def simulate_episode(self, policy):
+        """Simulate one episode following policy"""
+        state = self.reset()
+        episode = []
+        done = False
+        
+        while not done:
+            # Get action from policy
+            if isinstance(policy, dict):
+                action = policy.get(state, 0)  # Default to stick
+            else:
+                action = policy(state)
+            
+            # Take action
+            next_state, reward, done = self.step(action)
+            episode.append((state, action, reward))
+            state = next_state
+        
+        return episode
+
+def blackjack_monte_carlo_experiment():
+    """Complete Blackjack MC experiment"""
+    print("="*70)
+    print("BLACKJACK MONTE CARLO EXPERIMENT")
+    print("="*70)
+    
+    # Create environment
+    env = BlackjackEnvironment()
+    
+    print("\n1. Initializing Monte Carlo Learning...")
+    mc = MonteCarloLearning(env, gamma=1.0)  # No discount for episodic tasks
+    
+    # Define a simple policy: stick on 20 or 21, otherwise hit
+    def simple_policy(state):
+        player_sum, usable_ace, dealer_card = state
+        if player_sum >= 20:
+            return 0  # stick
+        else:
+            return 1  # hit
+    
+    print("\n2. Running First-Visit MC Prediction...")
+    V = mc.first_visit_mc_prediction(simple_policy, num_episodes=50000)
+    
+    print("\n3. Value Function Results:")
+    
+    # Extract values for visualization
+    player_sums = list(range(12, 22))
+    dealer_cards = list(range(1, 11))
+    
+    # Create heatmap data
+    data_no_ace = np.zeros((len(player_sums), len(dealer_cards)))
+    data_ace = np.zeros((len(player_sums), len(dealer_cards)))
+    
+    for i, p_sum in enumerate(player_sums):
+        for j, d_card in enumerate(dealer_cards):
+            # Without usable ace
+            state = (p_sum, False, d_card)
+            data_no_ace[i, j] = V.get(state, 0)
+            
+            # With usable ace
+            state = (p_sum, True, d_card)
+            data_ace[i, j] = V.get(state, 0)
+    
+    # Plot heatmaps
+    fig, axes = plt.subplots(1, 2, figsize=(15, 6))
+    
+    # No usable ace
+    im1 = axes[0].imshow(data_no_ace, cmap='RdYlGn', aspect='auto')
+    axes[0].set_title('Value Function: No Usable Ace')
+    axes[0].set_xlabel('Dealer Showing')
+    axes[0].set_ylabel('Player Sum')
+    axes[0].set_xticks(range(len(dealer_cards)))
+    axes[0].set_xticklabels(dealer_cards)
+    axes[0].set_yticks(range(len(player_sums)))
+    axes[0].set_yticklabels(player_sums)
+    plt.colorbar(im1, ax=axes[0])
+    
+    # Add value annotations
+    for i in range(len(player_sums)):
+        for j in range(len(dealer_cards)):
+            axes[0].text(j, i, f'{data_no_ace[i, j]:.1f}', 
+                       ha='center', va='center', color='black')
+    
+    # With usable ace
+    im2 = axes[1].imshow(data_ace, cmap='RdYlGn', aspect='auto')
+    axes[1].set_title('Value Function: With Usable Ace')
+    axes[1].set_xlabel('Dealer Showing')
+    axes[1].set_ylabel('Player Sum')
+    axes[1].set_xticks(range(len(dealer_cards)))
+    axes[1].set_xticklabels(dealer_cards)
+    axes[1].set_yticks(range(len(player_sums)))
+    axes[1].set_yticklabels(player_sums)
+    plt.colorbar(im2, ax=axes[1])
+    
+    # Add value annotations
+    for i in range(len(player_sums)):
+        for j in range(len(dealer_cards)):
+            axes[1].text(j, i, f'{data_ace[i, j]:.1f}', 
+                       ha='center', va='center', color='black')
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n4. Finding Optimal Policy with MC Control...")
+    
+    # Convert environment to standard interface
+    class StandardBlackjack:
+        def __init__(self):
+            self.env = BlackjackEnvironment()
+            self.action_space = type('ActionSpace', (), {'n': 2})()
+            self.observation_space = None
+        
+        def reset(self):
+            return self.env.reset()
+        
+        def step(self, action):
+            return self.env.step(action)
+    
+    std_env = StandardBlackjack()
+    mc_control = MonteCarloControl(std_env, gamma=1.0)
+    
+    print("   Running on-policy MC control...")
+    policy, Q, rewards = mc_control.on_policy_mc_control(num_episodes=100000, epsilon=0.1)
+    
+    # Extract optimal policy for visualization
+    optimal_policy_no_ace = np.zeros((len(player_sums), len(dealer_cards)))
+    optimal_policy_ace = np.zeros((len(player_sums), len(dealer_cards)))
+    
+    for i, p_sum in enumerate(player_sums):
+        for j, d_card in enumerate(dealer_cards):
+            # Without usable ace
+            state = (p_sum, False, d_card)
+            optimal_policy_no_ace[i, j] = policy.get(state, 0)
+            
+            # With usable ace
+            state = (p_sum, True, d_card)
+            optimal_policy_ace[i, j] = policy.get(state, 0)
+    
+    # Plot optimal policies
+    fig, axes = plt.subplots(1, 2, figsize=(15, 6))
+    
+    # No usable ace
+    im1 = axes[0].imshow(optimal_policy_no_ace, cmap='coolwarm', aspect='auto', vmin=0, vmax=1)
+    axes[0].set_title('Optimal Policy: No Usable Ace (0=Stick, 1=Hit)')
+    axes[0].set_xlabel('Dealer Showing')
+    axes[0].set_ylabel('Player Sum')
+    axes[0].set_xticks(range(len(dealer_cards)))
+    axes[0].set_xticklabels(dealer_cards)
+    axes[0].set_yticks(range(len(player_sums)))
+    axes[0].set_yticklabels(player_sums)
+    plt.colorbar(im1, ax=axes[0], ticks=[0, 1])
+    
+    # With usable ace
+    im2 = axes[1].imshow(optimal_policy_ace, cmap='coolwarm', aspect='auto', vmin=0, vmax=1)
+    axes[1].set_title('Optimal Policy: With Usable Ace (0=Stick, 1=Hit)')
+    axes[1].set_xlabel('Dealer Showing')
+    axes[1].set_ylabel('Player Sum')
+    axes[1].set_xticks(range(len(dealer_cards)))
+    axes[1].set_xticklabels(dealer_cards)
+    axes[1].set_yticks(range(len(player_sums)))
+    axes[1].set_yticklabels(player_sums)
+    plt.colorbar(im2, ax=axes[1], ticks=[0, 1])
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n5. Performance Analysis:")
+    print(f"   Final 1000 episodes average reward: {np.mean(rewards[-1000:]):.3f}")
+    print(f"   Best single episode reward: {np.max(rewards)}")
+    
+    # Plot learning curve
+    plt.figure(figsize=(12, 5))
+    
+    plt.subplot(1, 2, 1)
+    plt.plot(rewards, alpha=0.5)
+    plt.xlabel('Episode')
+    plt.ylabel('Reward')
+    plt.title('Learning Curve (Raw)')
+    plt.grid(True, alpha=0.3)
+    
+    plt.subplot(1, 2, 2)
+    window_size = 1000
+    moving_avg = np.convolve(rewards, np.ones(window_size)/window_size, mode='valid')
+    plt.plot(moving_avg)
+    plt.xlabel('Episode')
+    plt.ylabel('Average Reward (1000-episode window)')
+    plt.title('Smoothed Learning Curve')
+    plt.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n" + "="*70)
+    print("KEY INSIGHTS FROM BLACKJACK")
+    print("="*70)
+    
+    print("\n1. With usable ace:")
+    print("   - Can hit more aggressively (ace can be 1 or 11)")
+    print("   - Optimal to hit on lower sums")
+    
+    print("\n2. Without usable ace:")
+    print("   - More conservative strategy")
+    print("   - Stick earlier to avoid busting")
+    
+    print("\n3. Against high dealer cards (7-10):")
+    print("   - More aggressive hitting")
+    print("   - Need higher total to compete")
+    
+    print("\n4. Monte Carlo strengths:")
+    print("   - Learns from actual experience")
+    print("   - No model needed")
+    print("   - Handles stochastic environments")
+    
+    return env, V, policy, Q, rewards
+
+# Run the Blackjack experiment
+blackjack_env, V_values, optimal_policy, Q_values, reward_history = blackjack_monte_carlo_experiment()
+```
+
+#### **5.5 Importance Sampling for Off-Policy Learning**
+
+```python
+def importance_sampling_demo():
+    """Demonstrate importance sampling for off-policy MC"""
+    print("="*70)
+    print("IMPORTANCE SAMPLING DEMONSTRATION")
+    print("="*70)
+    
+    # Simple environment with two actions
+    class SimpleImportanceEnv:
+        def __init__(self):
+            self.states = ['s1', 's2', 's3']
+            self.actions = [0, 1]  # 0=left, 1=right
+        
+        def reset(self):
+            self.state = 's1'
+            return self.state
+        
+        def step(self, action):
+            transitions = {
+                ('s1', 0): ('s2', 1),   # left gives +1
+                ('s1', 1): ('s3', 10),  # right gives +10 (better!)
+                ('s2', 0): ('s3', 2),
+                ('s2', 1): ('s1', 1),
+                ('s3', 0): ('s1', 0),
+                ('s3', 1): ('s2', 0)
+            }
+            
+            if (self.state, action) in transitions:
+                next_state, reward = transitions[(self.state, action)]
+            else:
+                next_state, reward = self.state, 0
+            
+            self.state = next_state
+            done = False
+            return next_state, reward, done
+    
+    env = SimpleImportanceEnv()
+    
+    print("\n1. Understanding the Problem:")
+    print("   Target policy π: always choose action 1 (right)")
+    print("   Behavior policy b: choose action 0 with 0.8 prob, action 1 with 0.2 prob")
+    print("   We want to learn Q^π from episodes generated by b")
+    
+    print("\n2. Importance Sampling Ratio:")
+    print("   Weight = Π_{k=t}^{T-1} [π(A_k|S_k) / b(A_k|S_k)]")
+    print("   For deterministic π and stochastic b:")
+    print("   - If π would choose same action as b: weight increases")
+    print("   - If π would choose different action: weight = 0")
+    
+    print("\n3. Implementation:")
+    
+    # Target policy (deterministic, always choose action 1)
+    def target_policy(state):
+        return 1
+    
+    # Behavior policy (stochastic)
+    def behavior_policy(state):
+        return np.random.choice([0, 1], p=[0.8, 0.2])
+    
+    # Generate episode with behavior policy
+    def generate_episode_with_policy(policy):
+        episode = []
+        state = env.reset()
+        done = False
+        
+        while not done and len(episode) < 10:  # Limit steps
+            action = policy(state)
+            next_state, reward, done = env.step(action)
+            episode.append((state, action, reward))
+            state = next_state
+        
+        return episode
+    
+    print("\n4. Example Episode from Behavior Policy:")
+    episode = generate_episode_with_policy(behavior_policy)
+    for i, (state, action, reward) in enumerate(episode):
+        print(f"   Step {i}: State={state}, Action={action}, Reward={reward}")
+    
+    print("\n5. Calculating Importance Sampling Weights:")
+    G = 0
+    weights = []
+    cumulative_weights = []
+    
+    # Work backwards
+    for t in reversed(range(len(episode))):
+        state, action, reward = episode[t]
+        G = 0.9 * G + reward  # gamma = 0.9
+        
+        # Importance sampling ratio for this step
+        if action == target_policy(state):
+            # π(action|state) = 1 (deterministic)
+            # b(action|state) = 0.2 for action 1, 0.8 for action 0
+            behavior_prob = 0.2 if action == 1 else 0.8
+            weight = 1.0 / behavior_prob
+        else:
+            weight = 0  # π would never take this action
+        
+        weights.insert(0, weight)
+        cumulative_weights.insert(0, weight * (cumulative_weights[0] if cumulative_weights else 1))
+    
+    print("\n6. Results:")
+    print("   Episode return G = {:.2f}".format(G))
+    print("   Step-by-step weights:")
+    for i, (state, action, reward) in enumerate(episode):
+        print(f"   Step {i}: State={state}, Action={action}, "
+              f"Weight={weights[i]:.2f}, CumWeight={cumulative_weights[i]:.2f}")
+    
+    print("\n7. Weighted Returns:")
+    weighted_return = G * cumulative_weights[-1]
+    print(f"   Weighted return = {G:.2f} × {cumulative_weights[-1]:.2f} = {weighted_return:.2f}")
+    
+    print("\n8. Ordinary Importance Sampling vs Weighted:")
+    print("   Ordinary IS: average of weighted returns")
+    print("   Weighted IS: weighted average of returns")
+    print("   Weighted IS has lower variance but is biased")
+    
+    return episode, weights, cumulative_weights
+
+# Run importance sampling demo
+episode_data, is_weights, cum_weights = importance_sampling_demo()
+```
+
+#### **5.6 Chapter Project: Windy Gridworld**
+
+```python
+def windy_gridworld_project():
+    """MC methods on Windy Gridworld"""
+    print("="*70)
+    print("WINDY GRIDWORLD PROJECT")
+    print("="*70)
+    
+    class WindyGridworld:
+        """Gridworld with wind that pushes agent upward"""
+        
+        def __init__(self, width=10, height=7):
+            self.width = width
+            self.height = height
+            
+            # Start and goal positions
+            self.start = (3, 0)
+            self.goal = (3, 7)
+            
+            # Wind strength for each column
+            self.wind = [0, 0, 0, 1, 1, 1, 2, 2, 1, 0]
+            
+            # Actions: 0=up, 1=right, 2=down, 3=left
+            self.actions = [0, 1, 2, 3]
+            self.action_deltas = {
+                0: (-1, 0),  # up
+                1: (0, 1),   # right
+                2: (1, 0),   # down
+                3: (0, -1)   # left
+            }
+            
+            self.reset()
+        
+        def reset(self):
+            """Reset to start position"""
+            self.position = list(self.start)
+            self.steps = 0
+            self.done = False
+            return tuple(self.position)
+        
+        def step(self, action):
+            """Take action, considering wind"""
+            if self.done:
+                return tuple(self.position), 0, True
+            
+            self.steps += 1
+            
+            # Move according to action
+            dr, dc = self.action_deltas[action]
+            new_r = self.position[0] + dr
+            new_c = self.position[1] + dc
+            
+            # Apply wind
+            wind_strength = self.wind[self.position[1]]
+            new_r -= wind_strength  # Wind blows upward
+            
+            # Clip to grid bounds
+            new_r = max(0, min(self.height - 1, new_r))
+            new_c = max(0, min(self.width - 1, new_c))
+            
+            self.position = [new_r, new_c]
+            
+            # Check if reached goal
+            if tuple(self.position) == self.goal:
+                self.done = True
+                reward = 0  # No penalty for reaching goal
+            else:
+                reward = -1  # Penalty for each step
+            
+            # Limit episode length
+            if self.steps >= 100:
+                self.done = True
+            
+            return tuple(self.position), reward, self.done
+        
+        def render(self):
+            """Render current state"""
+            grid = [['.' for _ in range(self.width)] for _ in range(self.height)]
+            
+            # Mark start and goal
+            grid[self.start[0]][self.start[1]] = 'S'
+            grid[self.goal[0]][self.goal[1]] = 'G'
+            
+            # Mark agent
+            r, c = self.position
+            grid[r][c] = 'A'
+            
+            # Print with wind indicators
+            print("Windy Gridworld (wind blows ↑, strength shown below):")
+            print("+" + "-" * (2*self.width + 1) + "+")
+            
+            for r in range(self.height):
+                print("| " + " ".join(grid[r]) + " |")
+            
+            print("+" + "-" * (2*self.width + 1) + "+")
+            print("Wind: " + " ".join(str(w) for w in self.wind))
+            print(f"Steps: {self.steps}, Position: {self.position}")
+    
+    print("\n1. Creating Windy Gridworld Environment...")
+    env = WindyGridworld()
+    
+    print("\n2. Testing Environment...")
+    state = env.reset()
+    env.render()
+    
+    # Test random actions
+    print("\n3. Testing Random Policy for 5 steps:")
+    for i in range(5):
+        action = np.random.choice(env.actions)
+        state, reward, done = env.step(action)
+        print(f"   Step {i+1}: Action={action}, Reward={reward}, New state={state}")
+        if done:
+            break
+    
+    print("\n4. Implementing Monte Carlo Control...")
+    
+    # Convert to standard interface
+    class StandardWindyGridworld:
+        def __init__(self):
+            self.env = WindyGridworld()
+            self.action_space = type('ActionSpace', (), {'n': 4})()
+            self.states = [(r, c) for r in range(env.height) for c in range(env.width)]
+        
+        def reset(self):
+            return self.env.reset()
+        
+        def step(self, action):
+            return self.env.step(action)
+    
+    std_env = StandardWindyGridworld()
+    mc_control = MonteCarloControl(std_env, gamma=0.9)
+    
+    print("\n5. Training with On-Policy MC Control...")
+    policy, Q, rewards = mc_control.on_policy_mc_control(
+        num_episodes=2000, epsilon=0.1
+    )
+    
+    print("\n6. Visualizing Learned Policy...")
+    
+    # Extract policy for visualization
+    policy_grid = np.full((env.height, env.width), ' ', dtype=object)
+    action_symbols = {0: '↑', 1: '→', 2: '↓', 3: '←'}
+    
+    for r in range(env.height):
+        for c in range(env.width):
+            state = (r, c)
+            if state in policy:
+                action = policy[state]
+                policy_grid[r, c] = action_symbols.get(action, '?')
+            else:
+                policy_grid[r, c] = '.'
+    
+    # Mark special positions
+    policy_grid[env.start] = 'S'
+    policy_grid[env.goal] = 'G'
+    
+    # Plot
+    fig, axes = plt.subplots(1, 2, figsize=(15, 6))
+    
+    # Policy visualization
+    ax1 = axes[0]
+    im1 = ax1.imshow(np.zeros((env.height, env.width)), cmap='Blues', alpha=0.3)
+    
+    # Add wind indicators
+    for c in range(env.width):
+        wind_str = str(env.wind[c])
+        ax1.text(c, env.height + 0.5, wind_str, ha='center', va='center', fontweight='bold')
+    
+    # Add policy arrows
+    for r in range(env.height):
+        for c in range(env.width):
+            ax1.text(c, r, policy_grid[r, c], ha='center', va='center', 
+                    fontsize=12, fontweight='bold')
+    
+    ax1.set_title('Learned Policy (Arrows show optimal action)')
+    ax1.set_xlabel('Column')
+    ax1.set_ylabel('Row')
+    ax1.set_xticks(range(env.width))
+    ax1.set_yticks(range(env.height))
+    ax1.grid(True, alpha=0.3)
+    
+    # Learning curve
+    ax2 = axes[1]
+    window_size = 50
+    moving_avg = np.convolve(rewards, np.ones(window_size)/window_size, mode='valid')
+    
+    ax2.plot(moving_avg, linewidth=2)
+    ax2.set_xlabel('Episode')
+    ax2.set_ylabel('Average Reward (50-episode window)')
+    ax2.set_title('Learning Curve')
+    ax2.grid(True, alpha=0.3)
+    
+    # Add horizontal line at optimal (shortest path ~15 steps = -15 reward)
+    optimal_reward = -15
+    ax2.axhline(y=optimal_reward, color='r', linestyle='--', alpha=0.5, 
+               label=f'Optimal (~{optimal_reward})')
+    ax2.legend()
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n7. Testing Learned Policy...")
+    
+    def test_policy(policy, num_tests=10):
+        """Test policy on environment"""
+        test_rewards = []
+        steps_to_goal = []
+        
+        for test in range(num_tests):
+            state = env.reset()
+            total_reward = 0
+            steps = 0
+            done = False
+            
+            while not done:
+                if state in policy:
+                    action = policy[state]
+                else:
+                    action = np.random.choice(env.actions)
+                
+                state, reward, done = env.step(action)
+                total_reward += reward
+                steps += 1
+            
+            test_rewards.append(total_reward)
+            steps_to_goal.append(steps)
+        
+        return test_rewards, steps_to_goal
+    
+    test_rewards, test_steps = test_policy(policy, num_tests=100)
+    
+    print(f"   Average reward: {np.mean(test_rewards):.2f}")
+    print(f"   Average steps to goal: {np.mean(test_steps):.2f}")
+    print(f"   Best performance: {np.max(test_rewards)} reward, {np.min(test_steps)} steps")
+    print(f"   Worst performance: {np.min(test_rewards)} reward, {np.max(test_steps)} steps")
+    
+    print("\n8. Comparing with Optimal Path:")
+    print("   Without wind, optimal path: 7 steps right = -7 reward")
+    print("   With wind, need to account for upward drift")
+    print("   Optimal strategy: move down in windy columns to compensate")
+    
+    print("\n" + "="*70)
+    print("MONTE CARLO SUMMARY")
+    print("="*70)
+    
+    print("\nAdvantages of Monte Carlo:")
+    print("1. Model-free: Doesn't need P(s'|s,a)")
+    print("2. Learns from actual experience")
+    print("3. Handles stochastic policies naturally")
+    print("4. Simple to implement")
+    
+    print("\nDisadvantages:")
+    print("1. High variance (learns from complete episodes)")
+    print("2. Must wait until end of episode to update")
+    print("3. Exploring starts can be impractical")
+    
+    print("\nKey Concepts:")
+    print("- First-visit vs every-visit MC")
+    print("- Exploring starts for control")
+    print("- Importance sampling for off-policy learning")
+    print("- ε-greedy policies for exploration")
+    
+    return env, policy, Q, rewards
+
+# Run Windy Gridworld project
+windy_env, windy_policy, windy_Q, windy_rewards = windy_gridworld_project()
+```
+
+**Chapter 5 Key Takeaways:**
+- Monte Carlo methods learn from complete episodes
+- No model required - learn directly from experience
+- First-visit MC averages returns after first visit to each state
+- Every-visit MC averages returns after every visit
+- On-policy methods learn the policy they're following
+- Off-policy methods learn about a target policy from a behavior policy
+- Importance sampling enables off-policy learning
+- ε-greedy policies balance exploration and exploitation
+
+---
