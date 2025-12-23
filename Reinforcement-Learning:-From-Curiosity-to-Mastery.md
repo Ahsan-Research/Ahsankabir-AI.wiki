@@ -5580,3 +5580,3498 @@ cliff_results = cliff_walking_project()
    - TD methods converge faster than MC in practice
 
 ---
+
+# **CHAPTER 7: Function Approximation: Handling Complex Worlds**
+
+#### **7.1 Why Tabular Methods Fail**
+
+**The Curse of Dimensionality:**
+Imagine a chess board with 64 squares. Now imagine:
+- Each square can have 6 different pieces × 2 colors = 12 possibilities
+- Total states: 12⁶⁴ ≈ 10⁶⁹
+- More states than atoms in the observable universe!
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import PolynomialFeatures
+from sklearn.linear_model import SGDRegressor
+from collections import defaultdict
+
+class FunctionApproximationDemo:
+    """Demonstrating why we need function approximation"""
+    
+    def __init__(self):
+        self.initialize_examples()
+    
+    def initialize_examples(self):
+        """Initialize examples showing curse of dimensionality"""
+        
+        print("="*70)
+        print("THE CURSE OF DIMENSIONALITY")
+        print("="*70)
+        
+        # Example 1: State space explosion
+        print("\n1. STATE SPACE EXPLOSION:")
+        print("\n   Consider a robot with n sensors, each with k values:")
+        
+        for n in [2, 4, 8, 16]:
+            states = 10 ** n  # 10 possible values per sensor
+            print(f"   {n:2d} sensors: {states:,} states")
+            
+            if states > 1e9:
+                print(f"     (More than 1 billion states!)")
+        
+        # Example 2: Continuous spaces
+        print("\n2. CONTINUOUS STATE SPACES:")
+        print("\n   Real-world states are often continuous:")
+        print("   - Robot position: (x, y, θ) ∈ ℝ³")
+        print("   - Camera image: 640×480×3 ≈ 1 million continuous values")
+        print("   - Tabular methods impossible!")
+        
+        # Example 3: Memory requirements
+        print("\n3. MEMORY REQUIREMENTS:")
+        print("\n   Tabular Q-learning for Atari games:")
+        print("   - State: 210×160×3 = 100,800 pixels")
+        print("   - Each pixel: 256 values")
+        print("   - Total states: 256¹⁰⁰⁸⁰⁰ ≈ 10²⁴³⁰⁰⁰")
+        print("   - Known universe: ~10⁸⁰ atoms")
+        print("   - Need smarter representation!")
+        
+        # Visual demonstration
+        self.visualize_curse()
+    
+    def visualize_curse(self):
+        """Visualize the curse of dimensionality"""
+        
+        # Grid sizes for different dimensions
+        dimensions = [1, 2, 3, 4, 5]
+        grid_points_per_dim = 10
+        
+        total_points = []
+        for d in dimensions:
+            points = grid_points_per_dim ** d
+            total_points.append(points)
+        
+        plt.figure(figsize=(10, 6))
+        
+        # Plot 1: Total points vs dimensions
+        plt.subplot(1, 2, 1)
+        plt.plot(dimensions, total_points, 'bo-', linewidth=2, markersize=8)
+        plt.yscale('log')
+        plt.xlabel('Number of Dimensions')
+        plt.ylabel('Total Grid Points (log scale)')
+        plt.title('State Space Explosion')
+        plt.grid(True, alpha=0.3)
+        
+        # Annotate
+        for d, points in zip(dimensions, total_points):
+            plt.text(d, points, f'{points:,}', ha='center', va='bottom')
+        
+        # Plot 2: Coverage fraction
+        plt.subplot(1, 2, 2)
+        
+        # Fraction of space covered by fixed number of samples
+        samples = 10000
+        coverage_fractions = []
+        
+        for d in dimensions:
+            # Volume of d-dimensional hypercube
+            total_volume = 1.0
+            # Fraction covered by samples randomly distributed
+            # This is simplified: fraction ≈ samples / (grid_points_per_dim**d)
+            fraction = min(1.0, samples / (grid_points_per_dim ** d))
+            coverage_fractions.append(fraction)
+        
+        plt.plot(dimensions, coverage_fractions, 'ro-', linewidth=2, markersize=8)
+        plt.xlabel('Number of Dimensions')
+        plt.ylabel('Fraction of Space Covered')
+        plt.title(f'Coverage with {samples:,} Samples')
+        plt.grid(True, alpha=0.3)
+        
+        plt.tight_layout()
+        plt.show()
+
+# Run the demo
+demo = FunctionApproximationDemo()
+```
+
+#### **7.2 From Tables to Functions**
+
+**Core Idea:** Instead of storing Q(s,a) in a table, approximate it with a function:
+```
+Q(s,a) ≈ f_θ(s,a)
+```
+where θ are the function parameters.
+
+```python
+class LinearFunctionApproximation:
+    """Linear function approximation for value functions"""
+    
+    def __init__(self, feature_dim, num_actions, learning_rate=0.01):
+        """
+        Initialize linear function approximator
+        
+        Args:
+            feature_dim: Dimension of feature vector
+            num_actions: Number of possible actions
+            learning_rate: Learning rate for gradient descent
+        """
+        self.feature_dim = feature_dim
+        self.num_actions = num_actions
+        self.learning_rate = learning_rate
+        
+        # Initialize weights: one weight vector per action
+        # θ[a] ∈ ℝ^{feature_dim}
+        self.theta = np.random.randn(num_actions, feature_dim) * 0.01
+        
+        # For tracking
+        self.loss_history = []
+    
+    def extract_features(self, state):
+        """
+        Extract feature vector from state
+        To be implemented by subclasses for specific problems
+        """
+        # Default: one-hot encoding for discrete states
+        if isinstance(state, int):
+            features = np.zeros(self.feature_dim)
+            if state < self.feature_dim:
+                features[state] = 1
+            return features
+        else:
+            # Assume state is already a feature vector
+            return np.array(state).flatten()
+    
+    def predict(self, state):
+        """
+        Predict Q-values for all actions
+        
+        Returns:
+            Q_values: array of length num_actions
+        """
+        features = self.extract_features(state)
+        # Linear prediction: Q(s,a) = θ[a]·φ(s)
+        Q_values = self.theta @ features
+        return Q_values
+    
+    def update(self, state, action, target):
+        """
+        Update weights using gradient descent
+        
+        Args:
+            state: Current state
+            action: Action taken
+            target: Target Q-value
+        """
+        features = self.extract_features(state)
+        
+        # Current prediction
+        prediction = self.theta[action] @ features
+        
+        # Compute error
+        error = target - prediction
+        
+        # Gradient descent update
+        # ∇_θ J(θ) = - (target - θ·φ(s)) φ(s)
+        # θ ← θ + α (target - θ·φ(s)) φ(s)
+        gradient = features * error
+        self.theta[action] += self.learning_rate * gradient
+        
+        # Track loss
+        self.loss_history.append(error ** 2)
+        
+        return error ** 2  # Return squared error
+    
+    def sarsa_update(self, state, action, reward, next_state, next_action, 
+                    gamma=0.9, done=False):
+        """
+        SARSA update with function approximation
+        """
+        features = self.extract_features(state)
+        next_features = self.extract_features(next_state)
+        
+        # Current Q-value
+        current_q = self.theta[action] @ features
+        
+        # Next Q-value
+        if done:
+            target = reward
+        else:
+            next_q = self.theta[next_action] @ next_features
+            target = reward + gamma * next_q
+        
+        # Update
+        error = target - current_q
+        gradient = features * error
+        self.theta[action] += self.learning_rate * gradient
+        
+        self.loss_history.append(error ** 2)
+        return error ** 2
+    
+    def q_learning_update(self, state, action, reward, next_state,
+                         gamma=0.9, done=False):
+        """
+        Q-learning update with function approximation
+        """
+        features = self.extract_features(state)
+        next_features = self.extract_features(next_state)
+        
+        # Current Q-value
+        current_q = self.theta[action] @ features
+        
+        # Max Q-value for next state
+        if done:
+            target = reward
+        else:
+            next_q_values = self.theta @ next_features
+            max_next_q = np.max(next_q_values)
+            target = reward + gamma * max_next_q
+        
+        # Update
+        error = target - current_q
+        gradient = features * error
+        self.theta[action] += self.learning_rate * gradient
+        
+        self.loss_history.append(error ** 2)
+        return error ** 2
+    
+    def get_policy(self, state, epsilon=0.0):
+        """
+        Get epsilon-greedy policy for a state
+        """
+        if np.random.random() < epsilon:
+            return np.random.randint(self.num_actions)
+        else:
+            Q_values = self.predict(state)
+            return np.argmax(Q_values)
+    
+    def visualize_weights(self):
+        """Visualize the learned weights"""
+        plt.figure(figsize=(12, 4))
+        
+        plt.subplot(1, 3, 1)
+        plt.imshow(self.theta, aspect='auto', cmap='RdYlBu')
+        plt.colorbar(label='Weight value')
+        plt.xlabel('Feature dimension')
+        plt.ylabel('Action')
+        plt.title('Weight Matrix θ')
+        
+        plt.subplot(1, 3, 2)
+        weight_norms = np.linalg.norm(self.theta, axis=1)
+        plt.bar(range(self.num_actions), weight_norms)
+        plt.xlabel('Action')
+        plt.ylabel('Weight norm')
+        plt.title('Weight Norms per Action')
+        
+        plt.subplot(1, 3, 3)
+        if self.loss_history:
+            window = min(100, len(self.loss_history) // 10)
+            if window > 0:
+                smoothed_loss = np.convolve(self.loss_history, 
+                                           np.ones(window)/window, 
+                                           mode='valid')
+                plt.plot(smoothed_loss)
+                plt.xlabel('Update step')
+                plt.ylabel('Smoothed squared error')
+                plt.title('Learning Progress')
+                plt.yscale('log')
+        
+        plt.tight_layout()
+        plt.show()
+```
+
+#### **7.3 Feature Engineering: The Art of Representation**
+
+```python
+class FeatureEngineering:
+    """Different feature representations for RL"""
+    
+    @staticmethod
+    def one_hot_encoding(state, n_states):
+        """One-hot encoding for discrete states"""
+        features = np.zeros(n_states)
+        if isinstance(state, (int, np.integer)):
+            if state < n_states:
+                features[state] = 1
+        return features
+    
+    @staticmethod
+    def tile_coding(state, n_tilings=8, n_tiles=8, offset=0.0):
+        """
+        Tile coding (CMAC) for continuous states
+        
+        Args:
+            state: Continuous state value in [0, 1]
+            n_tilings: Number of tilings
+            n_tiles: Number of tiles per tiling
+            offset: Offset for each tiling
+        
+        Returns:
+            Sparse feature vector
+        """
+        if isinstance(state, (int, np.integer)):
+            # Discrete state: convert to continuous
+            state = state / 100.0
+        
+        # Ensure state is in [0, 1]
+        state = max(0.0, min(1.0, state))
+        
+        # Create features
+        features = np.zeros(n_tilings * n_tiles)
+        
+        for tiling in range(n_tilings):
+            # Add offset to each tiling
+            offset_state = state + tiling * offset
+            
+            # Find which tile this state belongs to
+            tile_idx = int(offset_state * n_tiles) % n_tiles
+            
+            # Set feature
+            feature_idx = tiling * n_tiles + tile_idx
+            if feature_idx < len(features):
+                features[feature_idx] = 1
+        
+        return features
+    
+    @staticmethod
+    def polynomial_features(state, degree=2):
+        """
+        Polynomial features for continuous states
+        
+        Args:
+            state: Can be scalar or vector
+            degree: Maximum polynomial degree
+        
+        Returns:
+            Polynomial feature vector
+        """
+        state = np.array(state).flatten()
+        n_features = len(state)
+        
+        # Generate all polynomial combinations up to given degree
+        from itertools import combinations_with_replacement
+        
+        features = []
+        
+        # Bias term (degree 0)
+        features.append(1.0)
+        
+        # Terms of increasing degree
+        for d in range(1, degree + 1):
+            # All combinations of features with total degree d
+            for comb in combinations_with_replacement(range(n_features), d):
+                term = 1.0
+                for idx in comb:
+                    term *= state[idx]
+                features.append(term)
+        
+        return np.array(features)
+    
+    @staticmethod
+    def radial_basis_functions(state, centers, sigma=1.0):
+        """
+        Radial basis function features
+        
+        Args:
+            state: Input state (scalar or vector)
+            centers: Array of RBF centers
+            sigma: Width parameter
+        
+        Returns:
+            RBF feature vector
+        """
+        state = np.array(state).flatten()
+        centers = np.array(centers)
+        
+        if state.ndim == 1:
+            state = state.reshape(1, -1)
+        
+        # Compute distances to all centers
+        if centers.ndim == 1:
+            centers = centers.reshape(-1, 1)
+        
+        # For scalar states
+        if len(state.shape) == 1 or state.shape[1] == 1:
+            distances = np.abs(state - centers.T)
+        else:
+            # For vector states
+            distances = np.linalg.norm(state - centers, axis=1)
+        
+        # Apply Gaussian kernel
+        features = np.exp(-distances**2 / (2 * sigma**2))
+        
+        return features.flatten()
+    
+    @staticmethod
+    def fourier_features(state, order=3):
+        """
+        Fourier basis features
+        
+        Args:
+            state: Normalized to [0, 1]
+            order: Maximum frequency
+        
+        Returns:
+            Fourier feature vector
+        """
+        if isinstance(state, (int, np.integer)):
+            state = state / 100.0
+        
+        state = max(0.0, min(1.0, state))
+        
+        features = []
+        
+        # Constant term
+        features.append(1.0)
+        
+        # Sin and cos terms
+        for k in range(1, order + 1):
+            features.append(np.sin(2 * np.pi * k * state))
+            features.append(np.cos(2 * np.pi * k * state))
+        
+        return np.array(features)
+
+def compare_feature_representations():
+    """Compare different feature representations"""
+    print("="*70)
+    print("FEATURE REPRESENTATION COMPARISON")
+    print("="*70)
+    
+    # Generate example states
+    n_samples = 100
+    states = np.linspace(0, 1, n_samples)
+    
+    # Create feature representations
+    features_dict = {
+        'Tile Coding (8x8)': [],
+        'Polynomial (degree 3)': [],
+        'RBF (10 centers)': [],
+        'Fourier (order 3)': []
+    }
+    
+    fe = FeatureEngineering()
+    
+    # Tile coding
+    for state in states:
+        features = fe.tile_coding(state, n_tilings=8, n_tiles=8, offset=1/8)
+        features_dict['Tile Coding (8x8)'].append(features)
+    
+    # Polynomial features
+    for state in states:
+        features = fe.polynomial_features([state], degree=3)
+        features_dict['Polynomial (degree 3)'].append(features)
+    
+    # RBF features
+    centers = np.linspace(0, 1, 10)
+    for state in states:
+        features = fe.radial_basis_functions(state, centers, sigma=0.2)
+        features_dict['RBF (10 centers)'].append(features)
+    
+    # Fourier features
+    for state in states:
+        features = fe.fourier_features(state, order=3)
+        features_dict['Fourier (order 3)'].append(features)
+    
+    # Visualize
+    fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+    axes = axes.flatten()
+    
+    for idx, (title, features_list) in enumerate(features_dict.items()):
+        ax = axes[idx]
+        
+        features_array = np.array(features_list)
+        
+        # Show feature matrix
+        im = ax.imshow(features_array.T, aspect='auto', cmap='viridis',
+                      extent=[0, 1, 0, features_array.shape[1]])
+        
+        ax.set_xlabel('State (normalized)')
+        ax.set_ylabel('Feature index')
+        ax.set_title(f'{title}\nShape: {features_array.shape}')
+        
+        # Add colorbar
+        plt.colorbar(im, ax=ax)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\nFEATURE REPRESENTATION PROPERTIES:")
+    print("\n1. Tile Coding (CMAC):")
+    print("   - Good for coarse coding")
+    print("   - Generalization through overlapping tiles")
+    print("   - Efficient with sparse representation")
+    
+    print("\n2. Polynomial Features:")
+    print("   - Can approximate smooth functions")
+    print("   - Captures interactions between features")
+    print("   - Can suffer from curse of dimensionality")
+    
+    print("\n3. Radial Basis Functions:")
+    print("   - Localized representation")
+    print("   - Good for interpolation")
+    print("   - Center placement is crucial")
+    
+    print("\n4. Fourier Basis:")
+    print("   - Good for periodic functions")
+    print("   - Captures frequency information")
+    print("   - Can approximate any continuous function")
+    
+    print("\n5. Neural Networks (next chapter):")
+    print("   - Learned features (no manual engineering)")
+    print("   - Can handle high-dimensional inputs")
+    print("   - Requires more data and computation")
+    
+    return features_dict
+
+# Run feature comparison
+feature_comparison = compare_feature_representations()
+```
+
+#### **7.4 Linear TD with Function Approximation**
+
+```python
+class LinearTDAgent:
+    """TD learning with linear function approximation"""
+    
+    def __init__(self, env, feature_dim, num_actions, 
+                 learning_rate=0.01, gamma=0.9, epsilon=0.1):
+        self.env = env
+        self.feature_dim = feature_dim
+        self.num_actions = num_actions
+        self.learning_rate = learning_rate
+        self.gamma = gamma
+        self.epsilon = epsilon
+        
+        # Initialize function approximator
+        self.approximator = LinearFunctionApproximation(
+            feature_dim, num_actions, learning_rate
+        )
+        
+        # For tracking
+        self.episode_rewards = []
+        self.episode_lengths = []
+    
+    def extract_features(self, state):
+        """Extract features from state - to be overridden"""
+        # Default implementation for discrete states
+        return FeatureEngineering.one_hot_encoding(state, self.feature_dim)
+    
+    def train_sarsa(self, num_episodes=1000):
+        """Train using SARSA with linear function approximation"""
+        
+        for episode in range(num_episodes):
+            state = self.env.reset()
+            features = self.extract_features(state)
+            
+            # Choose action
+            action = self.approximator.get_policy(features, self.epsilon)
+            
+            total_reward = 0
+            steps = 0
+            done = False
+            
+            while not done:
+                # Take action
+                next_state, reward, done = self.env.step(action)
+                next_features = self.extract_features(next_state)
+                
+                # Choose next action
+                next_action = self.approximator.get_policy(next_features, self.epsilon)
+                
+                # SARSA update
+                self.approximator.sarsa_update(
+                    features, action, reward, next_features, next_action,
+                    self.gamma, done
+                )
+                
+                # Update tracking
+                total_reward += reward
+                steps += 1
+                
+                # Move to next state
+                state = next_state
+                features = next_features
+                action = next_action
+            
+            self.episode_rewards.append(total_reward)
+            self.episode_lengths.append(steps)
+            
+            # Decay epsilon
+            self.epsilon = max(0.01, self.epsilon * 0.995)
+            
+            if (episode + 1) % 100 == 0:
+                avg_reward = np.mean(self.episode_rewards[-100:])
+                print(f"Episode {episode + 1}: Avg reward = {avg_reward:.2f}")
+        
+        return self.episode_rewards, self.episode_lengths
+    
+    def train_q_learning(self, num_episodes=1000):
+        """Train using Q-learning with linear function approximation"""
+        
+        for episode in range(num_episodes):
+            state = self.env.reset()
+            features = self.extract_features(state)
+            
+            total_reward = 0
+            steps = 0
+            done = False
+            
+            while not done:
+                # Choose action
+                action = self.approximator.get_policy(features, self.epsilon)
+                
+                # Take action
+                next_state, reward, done = self.env.step(action)
+                next_features = self.extract_features(next_state)
+                
+                # Q-learning update
+                self.approximator.q_learning_update(
+                    features, action, reward, next_features,
+                    self.gamma, done
+                )
+                
+                # Update tracking
+                total_reward += reward
+                steps += 1
+                
+                # Move to next state
+                state = next_state
+                features = next_features
+            
+            self.episode_rewards.append(total_reward)
+            self.episode_lengths.append(steps)
+            
+            # Decay epsilon
+            self.epsilon = max(0.01, self.epsilon * 0.995)
+            
+            if (episode + 1) % 100 == 0:
+                avg_reward = np.mean(self.episode_rewards[-100:])
+                print(f"Episode {episode + 1}: Avg reward = {avg_reward:.2f}")
+        
+        return self.episode_rewards, self.episode_lengths
+    
+    def evaluate(self, num_episodes=100, render=False):
+        """Evaluate the learned policy"""
+        total_rewards = []
+        
+        for episode in range(num_episodes):
+            state = self.env.reset()
+            features = self.extract_features(state)
+            
+            total_reward = 0
+            done = False
+            
+            if render:
+                self.env.render()
+            
+            while not done:
+                # Greedy action (no exploration)
+                action = self.approximator.get_policy(features, epsilon=0.0)
+                
+                # Take action
+                state, reward, done = self.env.step(action)
+                features = self.extract_features(state)
+                
+                total_reward += reward
+                
+                if render:
+                    self.env.render()
+            
+            total_rewards.append(total_reward)
+        
+        avg_reward = np.mean(total_rewards)
+        std_reward = np.std(total_rewards)
+        
+        print(f"Evaluation over {num_episodes} episodes:")
+        print(f"  Average reward: {avg_reward:.2f} ± {std_reward:.2f}")
+        print(f"  Best episode: {np.max(total_rewards):.2f}")
+        print(f"  Worst episode: {np.min(total_rewards):.2f}")
+        
+        return total_rewards
+    
+    def visualize_learning(self):
+        """Visualize learning progress"""
+        plt.figure(figsize=(15, 5))
+        
+        # Plot rewards
+        plt.subplot(1, 3, 1)
+        window = min(100, len(self.episode_rewards) // 10)
+        if window > 0:
+            smoothed_rewards = np.convolve(self.episode_rewards, 
+                                          np.ones(window)/window, 
+                                          mode='valid')
+            plt.plot(smoothed_rewards)
+            plt.xlabel('Episode')
+            plt.ylabel(f'Average Reward ({window}-episode window)')
+            plt.title('Learning Curve')
+            plt.grid(True, alpha=0.3)
+        
+        # Plot episode lengths
+        plt.subplot(1, 3, 2)
+        if window > 0:
+            smoothed_lengths = np.convolve(self.episode_lengths, 
+                                          np.ones(window)/window, 
+                                          mode='valid')
+            plt.plot(smoothed_lengths)
+            plt.xlabel('Episode')
+            plt.ylabel(f'Average Length ({window}-episode window)')
+            plt.title('Episode Lengths')
+            plt.grid(True, alpha=0.3)
+        
+        # Plot value function
+        plt.subplot(1, 3, 3)
+        if hasattr(self.env, 'get_all_states'):
+            states = self.env.get_all_states()
+            values = []
+            
+            for state in states:
+                features = self.extract_features(state)
+                Q_values = self.approximator.predict(features)
+                values.append(np.max(Q_values))
+            
+            plt.plot(states, values, 'b-', linewidth=2)
+            plt.xlabel('State')
+            plt.ylabel('Max Q-value')
+            plt.title('Learned Value Function')
+            plt.grid(True, alpha=0.3)
+        
+        plt.tight_layout()
+        plt.show()
+```
+
+#### **7.5 Mountain Car: Continuous State Space Example**
+
+```python
+def mountain_car_project():
+    """Mountain Car with function approximation"""
+    print("="*70)
+    print("MOUNTAIN CAR PROJECT")
+    print("="*70)
+    
+    class MountainCarEnv:
+        """Simplified Mountain Car environment"""
+        
+        def __init__(self):
+            # State: [position, velocity]
+            self.min_position = -1.2
+            self.max_position = 0.6
+            self.max_speed = 0.07
+            self.goal_position = 0.5
+            
+            # Actions: 0=left, 1=neutral, 2=right
+            self.actions = [0, 1, 2]
+            self.action_space = type('ActionSpace', (), {'n': 3})()
+            
+            self.reset()
+        
+        def reset(self):
+            """Reset environment"""
+            # Start near bottom of hill
+            self.position = -0.5
+            self.velocity = 0.0
+            return self._get_state()
+        
+        def step(self, action):
+            """Take action"""
+            # Update velocity
+            if action == 0:  # left
+                force = -1.0
+            elif action == 2:  # right
+                force = 1.0
+            else:  # neutral
+                force = 0.0
+            
+            # Physics update
+            self.velocity += force * 0.001 - 0.0025 * np.cos(3 * self.position)
+            self.velocity = np.clip(self.velocity, -self.max_speed, self.max_speed)
+            
+            self.position += self.velocity
+            self.position = np.clip(self.position, self.min_position, self.max_position)
+            
+            # Reset velocity if hit left boundary
+            if self.position == self.min_position and self.velocity < 0:
+                self.velocity = 0.0
+            
+            # Check if done
+            done = (self.position >= self.goal_position)
+            
+            # Reward
+            if done:
+                reward = 0.0  # Success!
+            else:
+                reward = -1.0  # Step penalty
+            
+            return self._get_state(), reward, done
+        
+        def _get_state(self):
+            """Get current state"""
+            return np.array([self.position, self.velocity])
+        
+        def render(self):
+            """Simple text render"""
+            print(f"Position: {self.position:.3f}, Velocity: {self.velocity:.3f}")
+        
+        def get_state_bounds(self):
+            """Get bounds for state normalization"""
+            return {
+                'position': (self.min_position, self.max_position),
+                'velocity': (-self.max_speed, self.max_speed)
+            }
+    
+    print("\n1. UNDERSTANDING MOUNTAIN CAR:")
+    print("\n   The Challenge:")
+    print("   - Car starts at bottom of valley")
+    print("   - Engine not powerful enough to drive straight up")
+    print("   - Must build momentum by swinging back and forth")
+    print("   - State: continuous (position, velocity)")
+    print("   - Tabular methods impossible!")
+    
+    env = MountainCarEnv()
+    
+    print("\n2. CREATING FEATURE REPRESENTATION:")
+    
+    class MountainCarAgent(LinearTDAgent):
+        """Mountain Car agent with tile coding"""
+        
+        def __init__(self, env, n_tilings=8, n_tiles=8):
+            # Calculate feature dimension
+            feature_dim = n_tilings * n_tiles * n_tiles  # 2D tile coding
+            
+            super().__init__(env, feature_dim, env.action_space.n,
+                           learning_rate=0.1 / n_tilings,  # Common heuristic
+                           gamma=1.0,  # Episodic task
+                           epsilon=0.1)
+            
+            self.n_tilings = n_tilings
+            self.n_tiles = n_tiles
+            
+            # Get state bounds for normalization
+            bounds = env.get_state_bounds()
+            self.pos_bounds = bounds['position']
+            self.vel_bounds = bounds['velocity']
+            
+            # Create tiling offsets
+            self.offsets = []
+            for i in range(n_tilings):
+                # Different offset for each tiling
+                pos_offset = (i * 1.0) / n_tilings
+                vel_offset = (i * 1.7) / n_tilings  # Irrational for better coverage
+                self.offsets.append((pos_offset, vel_offset))
+        
+        def extract_features(self, state):
+            """2D tile coding for Mountain Car"""
+            position, velocity = state
+            
+            # Normalize to [0, 1]
+            pos_norm = (position - self.pos_bounds[0]) / (self.pos_bounds[1] - self.pos_bounds[0])
+            vel_norm = (velocity - self.vel_bounds[0]) / (self.vel_bounds[1] - self.vel_bounds[0])
+            
+            # Initialize feature vector
+            features = np.zeros(self.feature_dim)
+            
+            for tiling in range(self.n_tilings):
+                # Add offsets
+                pos_offset, vel_offset = self.offsets[tiling]
+                pos_off = pos_norm + pos_offset
+                vel_off = vel_norm + vel_offset
+                
+                # Find tile indices
+                pos_idx = int(pos_off * self.n_tiles) % self.n_tiles
+                vel_idx = int(vel_off * self.n_tiles) % self.n_tiles
+                
+                # Calculate feature index
+                feature_idx = (tiling * self.n_tiles * self.n_tiles + 
+                             pos_idx * self.n_tiles + vel_idx)
+                
+                if feature_idx < self.feature_dim:
+                    features[feature_idx] = 1.0
+            
+            return features
+        
+        def visualize_value_function(self):
+            """Visualize learned value function"""
+            # Create grid of states
+            pos_values = np.linspace(self.pos_bounds[0], self.pos_bounds[1], 50)
+            vel_values = np.linspace(self.vel_bounds[0], self.vel_bounds[1], 50)
+            
+            values = np.zeros((len(pos_values), len(vel_values)))
+            
+            for i, pos in enumerate(pos_values):
+                for j, vel in enumerate(vel_values):
+                    state = np.array([pos, vel])
+                    features = self.extract_features(state)
+                    Q_values = self.approximator.predict(features)
+                    values[i, j] = np.max(Q_values)
+            
+            # Plot
+            plt.figure(figsize=(12, 10))
+            
+            # 3D surface plot
+            from mpl_toolkits.mplot3d import Axes3D
+            
+            X, Y = np.meshgrid(vel_values, pos_values)
+            
+            ax = plt.subplot(1, 2, 1, projection='3d')
+            surf = ax.plot_surface(X, Y, values, cmap='viridis', 
+                                 linewidth=0, antialiased=True)
+            ax.set_xlabel('Velocity')
+            ax.set_ylabel('Position')
+            ax.set_zlabel('Value')
+            ax.set_title('3D Value Function')
+            plt.colorbar(surf, ax=ax, shrink=0.5)
+            
+            # 2D heatmap
+            ax = plt.subplot(1, 2, 2)
+            im = ax.imshow(values, extent=[vel_values[0], vel_values[-1], 
+                                         pos_values[0], pos_values[-1]],
+                         aspect='auto', cmap='viridis', origin='lower')
+            ax.set_xlabel('Velocity')
+            ax.set_ylabel('Position')
+            ax.set_title('Value Function Heatmap')
+            
+            # Add goal line
+            ax.axhline(y=env.goal_position, color='red', linestyle='--', 
+                      alpha=0.5, label='Goal position')
+            
+            # Add sample trajectories
+            ax.legend()
+            plt.colorbar(im, ax=ax)
+            
+            plt.tight_layout()
+            plt.show()
+        
+        def visualize_policy(self):
+            """Visualize learned policy"""
+            # Create grid of states
+            pos_values = np.linspace(self.pos_bounds[0], self.pos_bounds[1], 30)
+            vel_values = np.linspace(self.vel_bounds[0], self.vel_bounds[1], 30)
+            
+            actions_grid = np.zeros((len(pos_values), len(vel_values)))
+            
+            for i, pos in enumerate(pos_values):
+                for j, vel in enumerate(vel_values):
+                    state = np.array([pos, vel])
+                    features = self.extract_features(state)
+                    action = self.approximator.get_policy(features, epsilon=0.0)
+                    actions_grid[i, j] = action
+            
+            # Plot
+            plt.figure(figsize=(10, 8))
+            
+            # Policy heatmap
+            plt.imshow(actions_grid, extent=[vel_values[0], vel_values[-1],
+                                           pos_values[0], pos_values[-1]],
+                     aspect='auto', cmap='coolwarm', origin='lower')
+            
+            plt.xlabel('Velocity')
+            plt.ylabel('Position')
+            plt.title('Learned Policy (0=left, 1=neutral, 2=right)')
+            
+            # Add contour lines for value function
+            from scipy import ndimage
+            
+            # Smooth the policy for contours
+            smoothed = ndimage.gaussian_filter(actions_grid, sigma=1.0)
+            contour_levels = np.arange(-0.5, 3.5, 0.5)
+            plt.contour(vel_values, pos_values, smoothed, levels=contour_levels,
+                       colors='black', alpha=0.3, linewidths=0.5)
+            
+            # Add goal line
+            plt.axhline(y=env.goal_position, color='red', linestyle='--',
+                       alpha=0.7, label='Goal position')
+            
+            plt.colorbar(label='Action')
+            plt.legend()
+            plt.tight_layout()
+            plt.show()
+    
+    print("\n3. TRAINING AGENT WITH TILE CODING...")
+    print(f"   Feature dimension: 8 tilings × 8×8 tiles = 512 features")
+    print("   Learning rate: α = 0.1/8 = 0.0125 (common heuristic)")
+    
+    agent = MountainCarAgent(env, n_tilings=8, n_tiles=8)
+    
+    print("\n4. RUNNING Q-LEARNING...")
+    rewards, lengths = agent.train_q_learning(num_episodes=2000)
+    
+    print("\n5. VISUALIZING RESULTS...")
+    
+    # Plot learning curve
+    plt.figure(figsize=(15, 5))
+    
+    plt.subplot(1, 3, 1)
+    window = 50
+    smoothed_rewards = np.convolve(rewards, np.ones(window)/window, mode='valid')
+    plt.plot(smoothed_rewards)
+    plt.xlabel('Episode')
+    plt.ylabel(f'Average Reward ({window}-episode window)')
+    plt.title('Learning Curve')
+    plt.grid(True, alpha=0.3)
+    
+    # Add success threshold (reaching goal gives 0 reward, else -1)
+    # Success means reward close to 0
+    plt.axhline(y=-50, color='red', linestyle='--', alpha=0.5, 
+               label='Typical success threshold')
+    plt.legend()
+    
+    plt.subplot(1, 3, 2)
+    # Histogram of final performance
+    final_rewards = rewards[-200:]  # Last 200 episodes
+    plt.hist(final_rewards, bins=20, alpha=0.7, color='blue', edgecolor='black')
+    plt.xlabel('Episode Reward')
+    plt.ylabel('Frequency')
+    plt.title('Final Performance Distribution')
+    
+    # Mark successful episodes (reward > -100)
+    success_rate = np.sum(np.array(final_rewards) > -100) / len(final_rewards)
+    plt.axvline(x=-100, color='red', linestyle='--', alpha=0.7,
+               label=f'Success rate: {success_rate:.1%}')
+    plt.legend()
+    
+    plt.subplot(1, 3, 3)
+    # Episode lengths
+    smoothed_lengths = np.convolve(lengths, np.ones(window)/window, mode='valid')
+    plt.plot(smoothed_lengths)
+    plt.xlabel('Episode')
+    plt.ylabel(f'Average Length ({window}-episode window)')
+    plt.title('Episode Lengths')
+    plt.grid(True, alpha=0.3)
+    
+    # Optimal length (around 110-130 steps for good policy)
+    plt.axhline(y=120, color='green', linestyle='--', alpha=0.5,
+               label='Good policy target')
+    plt.legend()
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n6. EVALUATING LEARNED POLICY...")
+    eval_rewards = agent.evaluate(num_episodes=100)
+    
+    success_count = sum(1 for r in eval_rewards if r > -200)  # Didn't timeout
+    print(f"\n   Success rate: {success_count}/{len(eval_rewards)} ({success_count/len(eval_rewards):.1%})")
+    print(f"   Average steps: {np.mean([abs(r) for r in eval_rewards]):.1f}")
+    
+    print("\n7. VISUALIZING LEARNED VALUE FUNCTION AND POLICY...")
+    agent.visualize_value_function()
+    agent.visualize_policy()
+    
+    print("\n8. DEMONSTRATING SUCCESSFUL EPISODE...")
+    
+    # Run one episode with visualization
+    print("\n   Starting demonstration episode...")
+    state = env.reset()
+    total_reward = 0
+    steps = 0
+    done = False
+    
+    positions = []
+    velocities = []
+    actions_taken = []
+    
+    while not done and steps < 200:
+        features = agent.extract_features(state)
+        action = agent.approximator.get_policy(features, epsilon=0.0)
+        
+        state, reward, done = env.step(action)
+        
+        positions.append(state[0])
+        velocities.append(state[1])
+        actions_taken.append(action)
+        
+        total_reward += reward
+        steps += 1
+    
+    print(f"   Total reward: {total_reward}")
+    print(f"   Steps taken: {steps}")
+    print(f"   Reached goal: {state[0] >= env.goal_position}")
+    
+    # Plot trajectory
+    plt.figure(figsize=(12, 4))
+    
+    plt.subplot(1, 3, 1)
+    plt.plot(positions)
+    plt.xlabel('Step')
+    plt.ylabel('Position')
+    plt.title('Position Over Time')
+    plt.axhline(y=env.goal_position, color='red', linestyle='--', alpha=0.5)
+    plt.grid(True, alpha=0.3)
+    
+    plt.subplot(1, 3, 2)
+    plt.plot(velocities)
+    plt.xlabel('Step')
+    plt.ylabel('Velocity')
+    plt.title('Velocity Over Time')
+    plt.grid(True, alpha=0.3)
+    
+    plt.subplot(1, 3, 3)
+    # Phase plot
+    plt.plot(positions, velocities, 'b-', alpha=0.7)
+    plt.scatter(positions[0], velocities[0], color='green', s=100, 
+               label='Start', zorder=5)
+    plt.scatter(positions[-1], velocities[-1], color='red', s=100,
+               label='End', zorder=5)
+    plt.xlabel('Position')
+    plt.ylabel('Velocity')
+    plt.title('Phase Space Trajectory')
+    plt.axvline(x=env.goal_position, color='red', linestyle='--', alpha=0.3)
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n9. KEY INSIGHTS FROM MOUNTAIN CAR:")
+    
+    print("\n   Why function approximation works:")
+    print("   1. Tile coding generalizes similar states")
+    print("   2. Learns to swing back and forth")
+    print("   3. Builds momentum strategy")
+    
+    print("\n   Challenges faced:")
+    print("   1. Sparse rewards (only at goal)")
+    print("   2. Need to learn complex strategy")
+    print("   3. Continuous state space")
+    
+    print("\n   Solutions demonstrated:")
+    print("   1. Tile coding for continuous states")
+    print("   2. Step penalty encourages efficiency")
+    print("   3. Q-learning for off-policy learning")
+    
+    return env, agent, rewards
+
+# Run Mountain Car project
+mountain_car_env, mountain_car_agent, mountain_car_rewards = mountain_car_project()
+```
+
+#### **7.6 Convergence Issues and Solutions**
+
+```python
+def convergence_analysis():
+    """Analyze convergence issues in function approximation"""
+    print("="*70)
+    print("CONVERGENCE ANALYSIS IN FUNCTION APPROXIMATION")
+    print("="*70)
+    
+    # Create a simple environment for analysis
+    class ConvergenceEnv:
+        def __init__(self):
+            self.states = list(range(10))
+            self.actions = [0, 1]
+            self.action_space = type('ActionSpace', (), {'n': 2})()
+            
+            # Define true optimal values
+            self.true_values = {s: np.sin(s/10 * 2*np.pi) for s in self.states}
+            
+        def reset(self):
+            return np.random.choice(self.states)
+        
+        def step(self, action):
+            state = np.random.choice(self.states)  # Random transitions
+            reward = self.true_values[state] + np.random.normal(0, 0.1)
+            done = np.random.random() < 0.1  # 10% chance of episode ending
+            return state, reward, done
+    
+    env = ConvergenceEnv()
+    
+    print("\n1. THE CHALLENGE: NON-STATIONARY TARGETS")
+    print("\n   In tabular TD:")
+    print("   V(s) ← V(s) + α[r + γV(s') - V(s)]")
+    print("   Target: r + γV(s')")
+    print("   V(s') fixed during update")
+    
+    print("\n   With function approximation:")
+    print("   θ ← θ + α[r + γV_θ(s') - V_θ(s)]∇V_θ(s)")
+    print("   Problem: V_θ(s') changes as θ changes!")
+    print("   Target depends on parameters being learned")
+    print("   Can cause divergence!")
+    
+    print("\n2. DIVERGENCE EXAMPLE:")
+    
+    class DivergenceDemo:
+        def __init__(self):
+            # Simple linear function: y = θx
+            self.theta = 1.0
+            self.x = 2.0
+            self.true_value = 1.0
+            
+        def update(self, alpha=0.1, gamma=0.9):
+            """TD update that can diverge"""
+            # Current prediction
+            prediction = self.theta * self.x
+            
+            # Target (depends on current θ!)
+            target = self.true_value + gamma * prediction
+            
+            # Update
+            error = target - prediction
+            gradient = self.x
+            self.theta += alpha * error * gradient
+            
+            return prediction, target, self.theta
+        
+        def demonstrate_divergence(self):
+            """Show how TD can diverge with function approximation"""
+            print("\n   Starting θ = 1.0, x = 2.0, true value = 1.0")
+            print("\n   Iteration | Prediction | Target | New θ")
+            print("   " + "-"*40)
+            
+            self.theta = 1.0
+            
+            for i in range(10):
+                pred, target, new_theta = self.update(alpha=0.1, gamma=0.9)
+                print(f"   {i+1:9d} | {pred:10.3f} | {target:6.3f} | {new_theta:6.3f}")
+                
+                if abs(new_theta) > 10:  # Diverged
+                    print(f"\n   DIVERGED after {i+1} iterations!")
+                    break
+    
+    demo = DivergenceDemo()
+    demo.demonstrate_divergence()
+    
+    print("\n3. SOLUTIONS FOR CONVERGENCE:")
+    
+    print("\n   A. Gradient Temporal Difference (GTD):")
+    print("   - Uses two timescale updates")
+    print("   - Maintains auxiliary weights")
+    print("   - Provably convergent")
+    
+    print("\n   B. Target Networks:")
+    print("   - Use separate network for targets")
+    print("   - Target network updated slowly")
+    print("   - Stabilizes learning (used in DQN)")
+    
+    print("\n   C. Experience Replay:")
+    print("   - Store transitions in memory buffer")
+    print("   - Sample random mini-batches")
+    print("   - Breaks temporal correlations")
+    
+    print("\n   D. Proper Step Size Selection:")
+    print("   - Smaller learning rates")
+    print("   - Adaptive learning rates (Adam, RMSProp)")
+    print("   - Learning rate schedules")
+    
+    print("\n4. IMPLEMENTING GTD:")
+    
+    class GTDLearner:
+        """Gradient Temporal Difference learning"""
+        
+        def __init__(self, feature_dim, num_actions, alpha=0.01, beta=0.01):
+            self.feature_dim = feature_dim
+            self.num_actions = num_actions
+            
+            # Primary weights
+            self.theta = np.zeros((num_actions, feature_dim))
+            
+            # Auxiliary weights (for GTD)
+            self.w = np.zeros((num_actions, feature_dim))
+            
+            self.alpha = alpha  # Learning rate for θ
+            self.beta = beta    # Learning rate for w
+            
+        def extract_features(self, state):
+            """Simple one-hot encoding"""
+            features = np.zeros(self.feature_dim)
+            if isinstance(state, int) and state < self.feature_dim:
+                features[state] = 1
+            return features
+        
+        def predict(self, state):
+            features = self.extract_features(state)
+            return self.theta @ features
+        
+        def gtd_update(self, state, action, reward, next_state, 
+                      next_action, gamma=0.9, done=False):
+            """GTD update rule"""
+            features = self.extract_features(state)
+            next_features = self.extract_features(next_state)
+            
+            # Current prediction
+            delta = reward - self.theta[action] @ features
+            
+            if not done:
+                delta += gamma * (self.theta[next_action] @ next_features)
+            
+            # GTD updates
+            # Update auxiliary weights w
+            self.w[action] += self.beta * (delta - self.w[action] @ features) * features
+            
+            # Update primary weights θ
+            self.theta[action] += self.alpha * (
+                (features - gamma * next_features) * (self.w[action] @ features)
+            )
+            
+            return delta ** 2
+    
+    print("\n   GTD Update Equations:")
+    print("   δ = r + γθ·φ(s') - θ·φ(s)")
+    print("   w ← w + β(δ - w·φ(s))φ(s)")
+    print("   θ ← θ + α(φ(s) - γφ(s'))(w·φ(s))")
+    
+    print("\n5. COMPARING CONVERGENCE:")
+    
+    # Create test environment
+    class TestConvergenceEnv:
+        def __init__(self, n_states=20):
+            self.n_states = n_states
+            self.states = list(range(n_states))
+            self.actions = [0, 1]
+            self.action_space = type('ActionSpace', (), {'n': 2})()
+            
+            # Define true optimal Q-values
+            self.true_Q = {}
+            for s in self.states:
+                self.true_Q[s] = np.array([
+                    np.sin(s/n_states * 2*np.pi),
+                    np.cos(s/n_states * 2*np.pi)
+                ])
+        
+        def reset(self):
+            return np.random.choice(self.states)
+        
+        def step(self, action):
+            # Simple deterministic MDP
+            state = self.reset()
+            
+            # Reward = true Q + noise
+            reward = self.true_Q[state][action] + np.random.normal(0, 0.1)
+            
+            # 10% chance episode ends
+            done = np.random.random() < 0.1
+            
+            return state, reward, done
+    
+    test_env = TestConvergenceEnv(n_states=20)
+    
+    # Test different algorithms
+    algorithms = {
+        'TD': LinearFunctionApproximation(20, 2, learning_rate=0.05),
+        'GTD': GTDLearner(20, 2, alpha=0.05, beta=0.01)
+    }
+    
+    # Training loop
+    num_episodes = 1000
+    results = {name: [] for name in algorithms}
+    
+    for episode in range(num_episodes):
+        state = test_env.reset()
+        done = False
+        
+        while not done:
+            # Random action for simplicity
+            action = np.random.choice([0, 1])
+            next_state, reward, done = test_env.step(action)
+            next_action = np.random.choice([0, 1])
+            
+            # Update each algorithm
+            for name, algorithm in algorithms.items():
+                if name == 'TD':
+                    error = algorithm.sarsa_update(
+                        state, action, reward, next_state, next_action,
+                        gamma=0.9, done=done
+                    )
+                elif name == 'GTD':
+                    error = algorithm.gtd_update(
+                        state, action, reward, next_state, next_action,
+                        gamma=0.9, done=done
+                    )
+                
+                results[name].append(error)
+            
+            state = next_state
+    
+    # Plot results
+    plt.figure(figsize=(15, 5))
+    
+    # Plot 1: Error over time
+    plt.subplot(1, 3, 1)
+    for name, errors in results.items():
+        window = 100
+        smoothed = np.convolve(errors, np.ones(window)/window, mode='valid')
+        plt.plot(smoothed[:500], label=name, linewidth=2)
+    
+    plt.xlabel('Update step')
+    plt.ylabel('Squared TD error (smoothed)')
+    plt.title('Convergence Comparison')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.yscale('log')
+    
+    # Plot 2: Final error distribution
+    plt.subplot(1, 3, 2)
+    final_errors = {name: errors[-1000:] for name, errors in results.items()}
+    
+    positions = np.arange(len(algorithms))
+    means = [np.mean(errors) for errors in final_errors.values()]
+    stds = [np.std(errors) for errors in final_errors.values()]
+    
+    plt.bar(positions, means, yerr=stds, capsize=10, alpha=0.7)
+    plt.xticks(positions, list(algorithms.keys()))
+    plt.ylabel('Mean squared error (last 1000 updates)')
+    plt.title('Final Performance')
+    plt.grid(True, alpha=0.3)
+    
+    # Plot 3: Parameter norm over time
+    plt.subplot(1, 3, 3)
+    # For demonstration, track parameter norms
+    theta_norms = []
+    for i in range(0, len(results['TD']), 100):
+        if i < len(results['TD']):
+            theta_norms.append(np.linalg.norm(algorithms['TD'].theta))
+    
+    plt.plot(theta_norms, label='TD parameter norm', linewidth=2)
+    plt.xlabel('Update step (every 100th)')
+    plt.ylabel('Parameter norm ||θ||')
+    plt.title('Parameter Stability')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n6. PRACTICAL ADVICE:")
+    print("\n   When function approximation diverges:")
+    print("   1. Reduce learning rate")
+    print("   2. Use target networks")
+    print("   3. Implement experience replay")
+    print("   4. Try GTD for guaranteed convergence")
+    print("   5. Normalize features")
+    
+    print("\n   Feature engineering tips:")
+    print("   1. Tile coding works well for low-dimensional spaces")
+    print("   2. Neural networks for high-dimensional spaces")
+    print("   3. Normalize inputs to [-1, 1] or [0, 1]")
+    print("   4. Consider feature interactions")
+    
+    return algorithms, results
+
+# Run convergence analysis
+convergence_algorithms, convergence_results = convergence_analysis()
+```
+
+**Chapter 7 Key Takeaways:**
+
+1. **The Curse of Dimensionality:**
+   - Tabular methods fail for large/continuous state spaces
+   - Need compact representations
+
+2. **Function Approximation:**
+   - Learn Q(s,a) ≈ f_θ(s,a) instead of table
+   - Parameters θ learned from data
+   - Generalizes to unseen states
+
+3. **Feature Representations:**
+   - **Tile Coding:** Good for low-dimensional, overlapping features
+   - **Polynomial Features:** Captures interactions, can overfit
+   - **Radial Basis Functions:** Localized, good for interpolation
+   - **Fourier Basis:** Periodic functions, universal approximation
+   - **Neural Networks:** Learned features (next chapter)
+
+4. **Linear Function Approximation:**
+   - Q(s,a) = θ[a]·φ(s)
+   - Simple, converges under right conditions
+   - Need good feature engineering
+
+5. **Convergence Issues:**
+   - Non-stationary targets can cause divergence
+   - Solutions: GTD, target networks, experience replay
+   - Proper step sizes crucial
+
+6. **Mountain Car Example:**
+   - Continuous state space needs function approximation
+   - Tile coding works well for 2D state
+   - Learns complex swinging strategy
+
+7. **Practical Considerations:**
+   - Start with linear methods + good features
+   - Monitor for divergence
+   - Normalize features
+   - Use experience replay for stability
+
+---
+# **CHAPTER 8: Deep Q-Networks (DQN): A Star is Born**
+
+#### **8.1 The Atari Breakthrough**
+
+**The 2013 Revolution:** DeepMind's DQN could play Atari games at human level **from pixels alone**!
+
+```python
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import torch.optim as optim
+import numpy as np
+import matplotlib.pyplot as plt
+from collections import deque, namedtuple
+import random
+import cv2
+
+class DQNBreakthrough:
+    """Understanding the DQN breakthrough"""
+    
+    def __init__(self):
+        self.history = self.create_timeline()
+    
+    def create_timeline(self):
+        """Create timeline of DQN development"""
+        print("="*70)
+        print("THE DQN BREAKTHROUGH TIMELINE")
+        print("="*70)
+        
+        timeline = [
+            ("2013", "DeepMind publishes first DQN paper", 
+             "Playing Atari with Deep Reinforcement Learning"),
+            ("2015", "Nature paper: Human-level control", 
+             "First AI to learn directly from pixels"),
+            ("2016", "Improvements: Double DQN, Dueling DQN", 
+             "Addressing overestimation bias"),
+            ("2017", "Rainbow DQN", 
+             "Combining 7 improvements for state-of-the-art"),
+            ("2018", "Distributional DQN", 
+             "Learning value distributions instead of expectations"),
+            ("2020+", "Modern extensions", 
+             "Prioritized replay, noisy nets, multi-step learning")
+        ]
+        
+        for year, title, description in timeline:
+            print(f"\n{year}: {title}")
+            print(f"     {description}")
+        
+        return timeline
+    
+    def atari_challenge(self):
+        """Explain the Atari learning challenge"""
+        print("\n" + "="*70)
+        print("THE ATARI LEARNING CHALLENGE")
+        print("="*70)
+        
+        challenges = [
+            ("Input", "210×160 RGB pixels (100,800 values)", 
+             "Need to process raw pixels"),
+            ("Action Space", "Up to 18 discrete actions",
+             "Learn which buttons to press"),
+            ("State Space", "~256¹⁰⁰⁸⁰⁰ possible states",
+             "More than atoms in universe"),
+            ("Rewards", "Sparse and delayed",
+             "Score only increases with achievements"),
+            ("Generalization", "Learn from pixels alone",
+             "No game-specific knowledge")
+        ]
+        
+        print("\nChallenges faced by DQN:")
+        for challenge, numbers, description in challenges:
+            print(f"\n{challenge:15s}: {numbers}")
+            print(f"{'':15s}  {description}")
+    
+    def dqn_architecture_overview(self):
+        """Show DQN architecture"""
+        print("\n" + "="*70)
+        print("DQN ARCHITECTURE OVERVIEW")
+        print("="*70)
+        
+        architecture = """
+        Raw Pixels (210×160×3)
+               ↓
+        Preprocessing (84×84×4 grayscale)
+               ↓
+        Convolutional Layers (feature extraction)
+               ↓
+        Fully Connected Layers
+               ↓
+        Q-values for each action
+        
+        Key Innovations:
+        1. Experience Replay: Break correlations
+        2. Target Network: Stabilize learning
+        3. Frame Stacking: Handle partial observability
+        """
+        
+        print(architecture)
+        
+        # Visualize the architecture
+        self.visualize_dqn_architecture()
+
+# Initialize
+dqn_intro = DQNBreakthrough()
+dqn_intro.atari_challenge()
+dqn_intro.dqn_architecture_overview()
+```
+
+#### **8.2 Neural Networks as Q-Function Approximators**
+
+```python
+class DQNNetwork(nn.Module):
+    """Deep Q-Network architecture"""
+    
+    def __init__(self, input_shape, n_actions):
+        """
+        Initialize DQN network
+        
+        Args:
+            input_shape: (channels, height, width)
+            n_actions: Number of possible actions
+        """
+        super(DQNNetwork, self).__init__()
+        
+        # Input shape
+        self.input_channels = input_shape[0]
+        self.input_height = input_shape[1]
+        self.input_width = input_shape[2]
+        
+        # Convolutional layers (feature extraction)
+        self.conv1 = nn.Conv2d(self.input_channels, 32, kernel_size=8, stride=4)
+        self.conv2 = nn.Conv2d(32, 64, kernel_size=4, stride=2)
+        self.conv3 = nn.Conv2d(64, 64, kernel_size=3, stride=1)
+        
+        # Calculate flattened size
+        conv_output_size = self._get_conv_output(input_shape)
+        
+        # Fully connected layers
+        self.fc1 = nn.Linear(conv_output_size, 512)
+        self.fc2 = nn.Linear(512, n_actions)
+        
+        # Initialize weights
+        self._initialize_weights()
+    
+    def _get_conv_output(self, shape):
+        """Calculate output size of convolutional layers"""
+        batch_size = 1
+        input = torch.autograd.Variable(torch.rand(batch_size, *shape))
+        output = self._forward_conv(input)
+        return output.view(batch_size, -1).size(1)
+    
+    def _forward_conv(self, x):
+        """Forward pass through convolutional layers"""
+        x = F.relu(self.conv1(x))
+        x = F.relu(self.conv2(x))
+        x = F.relu(self.conv3(x))
+        return x
+    
+    def _initialize_weights(self):
+        """Initialize network weights"""
+        for module in self.modules():
+            if isinstance(module, nn.Conv2d) or isinstance(module, nn.Linear):
+                nn.init.kaiming_normal_(module.weight, mode='fan_out', nonlinearity='relu')
+                if module.bias is not None:
+                    nn.init.constant_(module.bias, 0)
+    
+    def forward(self, x):
+        """Forward pass"""
+        # Convolutional layers
+        x = self._forward_conv(x)
+        
+        # Flatten
+        x = x.view(x.size(0), -1)
+        
+        # Fully connected layers
+        x = F.relu(self.fc1(x))
+        x = self.fc2(x)
+        
+        return x
+    
+    def get_action(self, state, epsilon=0.0):
+        """
+        Get action using epsilon-greedy policy
+        
+        Args:
+            state: Preprocessed state tensor
+            epsilon: Exploration rate
+        
+        Returns:
+            action: Integer action index
+        """
+        if np.random.random() < epsilon:
+            # Explore: random action
+            return np.random.randint(self.fc2.out_features)
+        else:
+            # Exploit: best action
+            with torch.no_grad():
+                q_values = self.forward(state)
+                return torch.argmax(q_values).item()
+
+class SimpleDQN(nn.Module):
+    """Simplified DQN for non-visual inputs"""
+    
+    def __init__(self, input_dim, hidden_dim, n_actions):
+        """
+        Simple feedforward DQN
+        
+        Args:
+            input_dim: Dimension of input state
+            hidden_dim: Size of hidden layers
+            n_actions: Number of possible actions
+        """
+        super(SimpleDQN, self).__init__()
+        
+        self.network = nn.Sequential(
+            nn.Linear(input_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, n_actions)
+        )
+        
+        # Initialize weights
+        self._initialize_weights()
+    
+    def _initialize_weights(self):
+        for layer in self.network:
+            if isinstance(layer, nn.Linear):
+                nn.init.kaiming_normal_(layer.weight, mode='fan_out', nonlinearity='relu')
+                nn.init.constant_(layer.bias, 0)
+    
+    def forward(self, x):
+        return self.network(x)
+
+def visualize_neural_network():
+    """Visualize how neural networks approximate Q-functions"""
+    
+    print("\n" + "="*70)
+    print("NEURAL NETWORKS AS FUNCTION APPROXIMATORS")
+    print("="*70)
+    
+    # Create a simple 1D Q-function to approximate
+    def true_q_function(state, action):
+        """True Q-function we want to learn"""
+        x = state[0]
+        if action == 0:  # Move left
+            return -x**2
+        else:  # Move right
+            return np.sin(2 * np.pi * x)
+    
+    # Generate training data
+    n_samples = 1000
+    states = np.random.uniform(-1, 1, (n_samples, 1))
+    actions = np.random.randint(0, 2, n_samples)
+    targets = np.array([true_q_function([s], a) for s, a in zip(states, actions)])
+    
+    # Create neural network
+    class QNetwork1D(nn.Module):
+        def __init__(self):
+            super(QNetwork1D, self).__init__()
+            self.net = nn.Sequential(
+                nn.Linear(2, 64),  # state (1) + action (1) = 2
+                nn.ReLU(),
+                nn.Linear(64, 64),
+                nn.ReLU(),
+                nn.Linear(64, 1)
+            )
+        
+        def forward(self, state, action):
+            # One-hot encode action
+            action_onehot = F.one_hot(action.long(), num_classes=2).float()
+            x = torch.cat([state, action_onehot], dim=1)
+            return self.net(x)
+    
+    # Train the network
+    net = QNetwork1D()
+    optimizer = optim.Adam(net.parameters(), lr=0.001)
+    criterion = nn.MSELoss()
+    
+    # Convert to tensors
+    states_tensor = torch.FloatTensor(states)
+    actions_tensor = torch.LongTensor(actions)
+    targets_tensor = torch.FloatTensor(targets).unsqueeze(1)
+    
+    # Training loop
+    losses = []
+    for epoch in range(1000):
+        optimizer.zero_grad()
+        predictions = net(states_tensor, actions_tensor)
+        loss = criterion(predictions, targets_tensor)
+        loss.backward()
+        optimizer.step()
+        losses.append(loss.item())
+    
+    # Test the learned function
+    test_states = np.linspace(-1, 1, 100).reshape(-1, 1)
+    test_states_tensor = torch.FloatTensor(test_states)
+    
+    with torch.no_grad():
+        q_values_action0 = []
+        q_values_action1 = []
+        
+        for state in test_states:
+            # Action 0
+            state_tensor = torch.FloatTensor(state).unsqueeze(0)
+            action0_tensor = torch.LongTensor([0])
+            q0 = net(state_tensor, action0_tensor).item()
+            q_values_action0.append(q0)
+            
+            # Action 1
+            action1_tensor = torch.LongTensor([1])
+            q1 = net(state_tensor, action1_tensor).item()
+            q_values_action1.append(q1)
+    
+    # Plot results
+    fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+    
+    # Plot 1: True vs learned Q-function for action 0
+    ax = axes[0, 0]
+    true_q0 = [-x**2 for x in test_states.flatten()]
+    ax.plot(test_states, true_q0, 'b-', label='True Q(s,0)', linewidth=3, alpha=0.7)
+    ax.plot(test_states, q_values_action0, 'r--', label='Learned Q(s,0)', linewidth=2)
+    ax.set_xlabel('State')
+    ax.set_ylabel('Q-value')
+    ax.set_title('Action 0: Move Left')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    # Plot 2: True vs learned Q-function for action 1
+    ax = axes[0, 1]
+    true_q1 = [np.sin(2 * np.pi * x) for x in test_states.flatten()]
+    ax.plot(test_states, true_q1, 'b-', label='True Q(s,1)', linewidth=3, alpha=0.7)
+    ax.plot(test_states, q_values_action1, 'r--', label='Learned Q(s,1)', linewidth=2)
+    ax.set_xlabel('State')
+    ax.set_ylabel('Q-value')
+    ax.set_title('Action 1: Move Right')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    # Plot 3: Optimal policy
+    ax = axes[1, 0]
+    optimal_actions = []
+    for q0, q1 in zip(q_values_action0, q_values_action1):
+        if q0 > q1:
+            optimal_actions.append(0)
+        else:
+            optimal_actions.append(1)
+    
+    ax.plot(test_states, optimal_actions, 'g-', linewidth=2)
+    ax.set_xlabel('State')
+    ax.set_ylabel('Optimal Action')
+    ax.set_title('Learned Optimal Policy')
+    ax.set_yticks([0, 1])
+    ax.set_yticklabels(['Left', 'Right'])
+    ax.grid(True, alpha=0.3)
+    
+    # Plot 4: Training loss
+    ax = axes[1, 1]
+    ax.plot(losses)
+    ax.set_xlabel('Training Step')
+    ax.set_ylabel('MSE Loss')
+    ax.set_title('Training Convergence')
+    ax.set_yscale('log')
+    ax.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\nKEY INSIGHTS:")
+    print("1. Neural networks can approximate complex Q-functions")
+    print("2. Single network outputs Q-values for all actions")
+    print("3. Network learns smooth approximations")
+    print("4. Optimal policy emerges from Q-value comparisons")
+
+# Visualize neural network approximation
+visualize_neural_network()
+```
+
+#### **8.3 Experience Replay: Learning from Memory**
+
+```python
+class ReplayBuffer:
+    """Experience replay buffer for DQN"""
+    
+    def __init__(self, capacity, device='cpu'):
+        """
+        Initialize replay buffer
+        
+        Args:
+            capacity: Maximum number of transitions to store
+            device: Device to store tensors on
+        """
+        self.capacity = capacity
+        self.device = device
+        self.buffer = deque(maxlen=capacity)
+        
+        # Define transition structure
+        self.Transition = namedtuple('Transition', 
+                                    ('state', 'action', 'reward', 
+                                     'next_state', 'done'))
+    
+    def push(self, state, action, reward, next_state, done):
+        """Add a transition to the buffer"""
+        transition = self.Transition(state, action, reward, next_state, done)
+        self.buffer.append(transition)
+    
+    def sample(self, batch_size):
+        """
+        Sample a batch of transitions
+        
+        Returns:
+            tuple of (states, actions, rewards, next_states, dones)
+        """
+        if len(self.buffer) < batch_size:
+            raise ValueError(f"Buffer only has {len(self.buffer)} samples, need {batch_size}")
+        
+        transitions = random.sample(self.buffer, batch_size)
+        batch = self.Transition(*zip(*transitions))
+        
+        # Convert to tensors
+        state_batch = torch.stack(batch.state).to(self.device)
+        action_batch = torch.tensor(batch.action, device=self.device).unsqueeze(1)
+        reward_batch = torch.tensor(batch.reward, device=self.device, dtype=torch.float32).unsqueeze(1)
+        next_state_batch = torch.stack(batch.next_state).to(self.device)
+        done_batch = torch.tensor(batch.done, device=self.device, dtype=torch.float32).unsqueeze(1)
+        
+        return (state_batch, action_batch, reward_batch, 
+                next_state_batch, done_batch)
+    
+    def __len__(self):
+        return len(self.buffer)
+
+class PrioritizedReplayBuffer(ReplayBuffer):
+    """Prioritized experience replay buffer"""
+    
+    def __init__(self, capacity, alpha=0.6, beta=0.4, beta_increment=0.001, device='cpu'):
+        """
+        Initialize prioritized replay buffer
+        
+        Args:
+            capacity: Maximum buffer size
+            alpha: Priority exponent (0 = uniform, 1 = fully prioritized)
+            beta: Importance sampling exponent
+            beta_increment: Beta increment per sample
+            device: Device for tensors
+        """
+        super().__init__(capacity, device)
+        self.alpha = alpha
+        self.beta = beta
+        self.beta_increment = beta_increment
+        self.priorities = np.zeros(capacity, dtype=np.float32)
+        self.position = 0
+        self.max_priority = 1.0
+    
+    def push(self, state, action, reward, next_state, done):
+        """Add transition with maximum priority"""
+        # Find position
+        if len(self.buffer) < self.capacity:
+            self.buffer.append(None)
+        
+        # Store transition
+        transition = self.Transition(state, action, reward, next_state, done)
+        self.buffer[self.position] = transition
+        
+        # Set priority
+        self.priorities[self.position] = self.max_priority ** self.alpha
+        
+        # Update position
+        self.position = (self.position + 1) % self.capacity
+    
+    def sample(self, batch_size):
+        """Sample batch with priorities"""
+        if len(self.buffer) < batch_size:
+            raise ValueError(f"Buffer only has {len(self.buffer)} samples, need {batch_size}")
+        
+        # Calculate sampling probabilities
+        priorities = self.priorities[:len(self.buffer)]
+        probabilities = priorities / priorities.sum()
+        
+        # Sample indices
+        indices = np.random.choice(len(self.buffer), batch_size, p=probabilities)
+        
+        # Get transitions
+        transitions = [self.buffer[idx] for idx in indices]
+        batch = self.Transition(*zip(*transitions))
+        
+        # Convert to tensors
+        state_batch = torch.stack(batch.state).to(self.device)
+        action_batch = torch.tensor(batch.action, device=self.device).unsqueeze(1)
+        reward_batch = torch.tensor(batch.reward, device=self.device, dtype=torch.float32).unsqueeze(1)
+        next_state_batch = torch.stack(batch.next_state).to(self.device)
+        done_batch = torch.tensor(batch.done, device=self.device, dtype=torch.float32).unsqueeze(1)
+        
+        # Calculate importance sampling weights
+        weights = (len(self.buffer) * probabilities[indices]) ** (-self.beta)
+        weights = weights / weights.max()  # Normalize
+        weight_batch = torch.tensor(weights, device=self.device, dtype=torch.float32).unsqueeze(1)
+        
+        # Update beta
+        self.beta = min(1.0, self.beta + self.beta_increment)
+        
+        return (state_batch, action_batch, reward_batch, 
+                next_state_batch, done_batch, indices, weight_batch)
+    
+    def update_priorities(self, indices, priorities):
+        """Update priorities for sampled transitions"""
+        for idx, priority in zip(indices, priorities):
+            self.priorities[idx] = (priority + 1e-5) ** self.alpha
+            self.max_priority = max(self.max_priority, priority)
+
+def experience_replay_demo():
+    """Demonstrate the power of experience replay"""
+    
+    print("\n" + "="*70)
+    print("EXPERIENCE REPLAY: WHY IT MATTERS")
+    print("="*70)
+    
+    # Create a simple environment
+    class CorrelatedEnv:
+        """Environment that produces highly correlated samples"""
+        def __init__(self):
+            self.state = 0
+            self.states = list(range(100))
+        
+        def reset(self):
+            self.state = 0
+            return self.state
+        
+        def step(self, action):
+            # Highly correlated: always move to next state
+            self.state = (self.state + 1) % 100
+            reward = np.sin(self.state / 10)
+            done = False
+            return self.state, reward, done
+    
+    env = CorrelatedEnv()
+    
+    print("\nTHE PROBLEM: CORRELATED SAMPLES")
+    print("Sequential experiences are highly correlated:")
+    print("- Breaks i.i.d. assumption of most learning algorithms")
+    print("- Can cause unstable learning")
+    print("- Network forgets old experiences")
+    
+    print("\n" + "-"*70)
+    print("SOLUTION: EXPERIENCE REPLAY")
+    print("-"*70)
+    
+    print("\nHow it works:")
+    print("1. Store experiences (s, a, r, s', done) in replay buffer")
+    print("2. Sample random mini-batches from buffer")
+    print("3. Breaks temporal correlations")
+    print("4. Reuses experiences (data efficiency)")
+    
+    # Demonstrate correlation
+    print("\nDEMONSTRATION:")
+    
+    # Generate sequential experiences
+    sequential_states = []
+    state = env.reset()
+    for _ in range(20):
+        state, reward, done = env.step(0)
+        sequential_states.append(state)
+    
+    print(f"\nSequential states (highly correlated):")
+    print(sequential_states)
+    
+    # Create replay buffer
+    buffer = ReplayBuffer(capacity=1000)
+    
+    # Fill buffer
+    state = env.reset()
+    for _ in range(100):
+        action = np.random.randint(0, 2)
+        next_state, reward, done = env.step(action)
+        
+        # Store as tensor
+        state_tensor = torch.FloatTensor([state])
+        next_state_tensor = torch.FloatTensor([next_state])
+        
+        buffer.push(state_tensor, action, reward, next_state_tensor, done)
+        state = next_state
+    
+    # Sample from buffer
+    batch_states = []
+    for _ in range(5):
+        states, _, _, _, _ = buffer.sample(5)
+        batch_states.extend(states.numpy().flatten().tolist())
+    
+    print(f"\nRandom samples from replay buffer (decorrelated):")
+    print([int(s) for s in batch_states[:20]])
+    
+    # Show statistics
+    print("\nSTATISTICS:")
+    print(f"Sequential correlation: {np.corrcoef(sequential_states[:-1], sequential_states[1:])[0,1]:.3f}")
+    
+    # Calculate correlation in replay buffer samples
+    if len(batch_states) > 1:
+        replay_corr = np.corrcoef(batch_states[:-1], batch_states[1:])[0,1]
+        print(f"Replay buffer correlation: {replay_corr:.3f}")
+    
+    # Visualize the difference
+    plt.figure(figsize=(12, 5))
+    
+    # Plot sequential samples
+    plt.subplot(1, 2, 1)
+    plt.plot(sequential_states, 'b-o', alpha=0.7)
+    plt.xlabel('Step')
+    plt.ylabel('State')
+    plt.title('Sequential Samples (High Correlation)')
+    plt.grid(True, alpha=0.3)
+    
+    # Plot replay buffer samples
+    plt.subplot(1, 2, 2)
+    plt.plot(batch_states, 'r-o', alpha=0.7)
+    plt.xlabel('Sample Index')
+    plt.ylabel('State')
+    plt.title('Replay Buffer Samples (Low Correlation)')
+    plt.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\nBENEFITS OF EXPERIENCE REPLAY:")
+    print("1. Breaks temporal correlations")
+    print("2. Increases data efficiency (reuse experiences)")
+    print("3. Smoothes training distribution")
+    print("4. Enables mini-batch learning")
+    
+    print("\nVARIATIONS:")
+    print("1. Prioritized Replay: Sample important transitions more often")
+    print("2. Hindsight Experience Replay: Learn from failures")
+    print("3. Distributed Replay: Multiple parallel actors")
+    
+    return buffer
+
+# Run experience replay demo
+replay_buffer = experience_replay_demo()
+```
+
+#### **8.4 Target Networks: Stabilizing Learning**
+
+```python
+class TargetNetworkManager:
+    """Manages target network updates"""
+    
+    def __init__(self, policy_net, target_net, update_method='hard', tau=0.001):
+        """
+        Initialize target network manager
+        
+        Args:
+            policy_net: The network being trained
+            target_net: The network used for targets
+            update_method: 'hard' or 'soft' updates
+            tau: Soft update parameter (0 < tau ≤ 1)
+        """
+        self.policy_net = policy_net
+        self.target_net = target_net
+        self.update_method = update_method
+        self.tau = tau
+        
+        # Initially synchronize target network
+        self.hard_update()
+    
+    def hard_update(self):
+        """Hard update: copy all weights"""
+        self.target_net.load_state_dict(self.policy_net.state_dict())
+    
+    def soft_update(self):
+        """Soft update: polyak averaging"""
+        for target_param, policy_param in zip(self.target_net.parameters(), 
+                                            self.policy_net.parameters()):
+            target_param.data.copy_(
+                self.tau * policy_param.data + (1 - self.tau) * target_param.data
+            )
+    
+    def update(self, step=None):
+        """
+        Update target network based on method
+        
+        Args:
+            step: Current training step (for scheduled updates)
+        """
+        if self.update_method == 'hard':
+            # Hard update every N steps
+            if step is not None and step % 1000 == 0:
+                self.hard_update()
+        elif self.update_method == 'soft':
+            # Soft update every step
+            self.soft_update()
+        else:
+            raise ValueError(f"Unknown update method: {self.update_method}")
+
+def target_network_analysis():
+    """Analyze why target networks are needed"""
+    
+    print("\n" + "="*70)
+    print("TARGET NETWORKS: STABILIZING LEARNING")
+    print("="*70)
+    
+    print("\nTHE PROBLEM: MOVING TARGETS")
+    print("\nWithout target networks:")
+    print("Q(s,a) ← Q(s,a) + α[r + γ max_a' Q(s',a') - Q(s,a)]")
+    print("                        ↑")
+    print("          This target changes every step!")
+    print("\nResult: Unstable learning, can diverge")
+    
+    print("\n" + "-"*70)
+    print("SOLUTION: TARGET NETWORKS")
+    print("-"*70)
+    
+    print("\nWith target networks:")
+    print("Q(s,a) ← Q(s,a) + α[r + γ max_a' Q_target(s',a') - Q(s,a)]")
+    print("                        ↑")
+    print("          Target network changes slowly")
+    
+    print("\nTwo update methods:")
+    print("1. Hard updates: Copy weights every N steps")
+    print("2. Soft updates: Polyak averaging: θ_target ← τθ + (1-τ)θ_target")
+    
+    # Demonstrate the problem
+    print("\n" + "-"*70)
+    print("DEMONSTRATION")
+    print("-"*70)
+    
+    # Create a simple Q-function learning task
+    class MovingTargetEnv:
+        def __init__(self):
+            self.true_q = 5.0  # True optimal Q-value
+            self.current_estimate = 0.0
+        
+        def step(self):
+            """TD update without target network"""
+            # Simulate noisy reward
+            reward = self.true_q + np.random.normal(0, 1.0)
+            
+            # TD target using current estimate (problem!)
+            target = reward + 0.9 * self.current_estimate
+            
+            # Update
+            error = target - self.current_estimate
+            self.current_estimate += 0.1 * error
+            
+            return self.current_estimate, error
+        
+        def step_with_target(self, target_estimate):
+            """TD update with target network"""
+            reward = self.true_q + np.random.normal(0, 1.0)
+            target = reward + 0.9 * target_estimate
+            error = target - self.current_estimate
+            self.current_estimate += 0.1 * error
+            return self.current_estimate, error
+    
+    print("\nSimulating learning WITH and WITHOUT target networks...")
+    
+    # Without target network
+    env1 = MovingTargetEnv()
+    estimates_no_target = []
+    errors_no_target = []
+    
+    for i in range(100):
+        est, err = env1.step()
+        estimates_no_target.append(est)
+        errors_no_target.append(err)
+    
+    # With target network (hard update every 10 steps)
+    env2 = MovingTargetEnv()
+    estimates_with_target = []
+    errors_with_target = []
+    target_estimate = 0.0
+    
+    for i in range(100):
+        if i % 10 == 0:  # Hard update
+            target_estimate = env2.current_estimate
+        
+        est, err = env2.step_with_target(target_estimate)
+        estimates_with_target.append(est)
+        errors_with_target.append(err)
+    
+    # Plot results
+    fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+    
+    # Plot 1: Estimates over time
+    ax = axes[0, 0]
+    ax.plot(estimates_no_target, 'r-', label='Without target network', alpha=0.7)
+    ax.plot(estimates_with_target, 'b-', label='With target network', alpha=0.7)
+    ax.axhline(y=5.0, color='green', linestyle='--', label='True value', alpha=0.5)
+    ax.set_xlabel('Update step')
+    ax.set_ylabel('Q-value estimate')
+    ax.set_title('Learning Stability Comparison')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    # Plot 2: Errors over time
+    ax = axes[0, 1]
+    ax.plot(errors_no_target, 'r-', alpha=0.7, label='Without target')
+    ax.plot(errors_with_target, 'b-', alpha=0.7, label='With target')
+    ax.set_xlabel('Update step')
+    ax.set_ylabel('TD error')
+    ax.set_title('TD Error Comparison')
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    
+    # Plot 3: Error distribution
+    ax = axes[1, 0]
+    ax.hist(errors_no_target, bins=20, alpha=0.7, color='red', label='Without target')
+    ax.hist(errors_with_target, bins=20, alpha=0.7, color='blue', label='With target')
+    ax.set_xlabel('TD error')
+    ax.set_ylabel('Frequency')
+    ax.set_title('Error Distribution')
+    ax.legend()
+    
+    # Plot 4: Convergence speed
+    ax = axes[1, 1]
+    
+    # Calculate convergence
+    def calculate_convergence(estimates, threshold=0.1):
+        """Calculate steps to reach within threshold of true value"""
+        for i, est in enumerate(estimates):
+            if abs(est - 5.0) < threshold:
+                return i
+        return len(estimates)
+    
+    conv_no_target = calculate_convergence(estimates_no_target)
+    conv_with_target = calculate_convergence(estimates_with_target)
+    
+    bars = ax.bar(['Without target', 'With target'], 
+                  [conv_no_target, conv_with_target],
+                  color=['red', 'blue'], alpha=0.7)
+    ax.set_ylabel('Steps to converge (within 0.1)')
+    ax.set_title('Convergence Speed')
+    
+    # Add value labels
+    for bar, conv in zip(bars, [conv_no_target, conv_with_target]):
+        ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 2,
+                f'{conv}', ha='center', va='bottom')
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\nKEY FINDINGS:")
+    print(f"1. Without target network: Converged in {conv_no_target} steps")
+    print(f"2. With target network: Converged in {conv_with_target} steps")
+    print(f"3. Target network reduced error variance by {np.var(errors_no_target)/np.var(errors_with_target):.1f}x")
+    
+    print("\nPRACTICAL ADVICE:")
+    print("1. Use τ ≈ 0.001 for soft updates (slow tracking)")
+    print("2. Use 1000-10000 steps for hard updates")
+    print("3. Target networks essential for deep RL")
+    
+    return estimates_no_target, estimates_with_target
+
+# Run target network analysis
+estimates_without, estimates_with = target_network_analysis()
+```
+
+#### **8.5 Complete DQN Implementation**
+
+```python
+class DQNAgent:
+    """Complete DQN agent implementation"""
+    
+    def __init__(self, state_dim, action_dim, config=None):
+        """
+        Initialize DQN agent
+        
+        Args:
+            state_dim: Dimension of state space
+            action_dim: Number of possible actions
+            config: Configuration dictionary
+        """
+        # Default configuration
+        self.config = {
+            'device': 'cuda' if torch.cuda.is_available() else 'cpu',
+            'gamma': 0.99,  # Discount factor
+            'lr': 1e-4,  # Learning rate
+            'buffer_size': 100000,  # Replay buffer size
+            'batch_size': 64,  # Training batch size
+            'update_target_every': 1000,  # Hard update frequency
+            'tau': 0.001,  # Soft update parameter
+            'epsilon_start': 1.0,  # Initial exploration
+            'epsilon_end': 0.01,  # Final exploration
+            'epsilon_decay': 0.995,  # Exploration decay
+            'learning_starts': 10000,  # Steps before learning
+            'train_frequency': 4,  # Learn every N steps
+        }
+        
+        if config:
+            self.config.update(config)
+        
+        self.device = self.config['device']
+        self.action_dim = action_dim
+        self.state_dim = state_dim
+        
+        # Initialize networks
+        self.policy_net = SimpleDQN(state_dim, 128, action_dim).to(self.device)
+        self.target_net = SimpleDQN(state_dim, 128, action_dim).to(self.device)
+        self.target_net.load_state_dict(self.policy_net.state_dict())
+        
+        # Initialize optimizer
+        self.optimizer = optim.Adam(self.policy_net.parameters(), lr=self.config['lr'])
+        
+        # Initialize replay buffer
+        self.memory = ReplayBuffer(self.config['buffer_size'], self.device)
+        
+        # Training state
+        self.steps_done = 0
+        self.epsilon = self.config['epsilon_start']
+        self.episode_rewards = []
+        self.episode_lengths = []
+        self.losses = []
+        
+        # For tracking
+        self.current_episode_reward = 0
+        self.current_episode_length = 0
+    
+    def select_action(self, state, training=True):
+        """
+        Select action using epsilon-greedy policy
+        
+        Args:
+            state: Current state
+            training: Whether in training mode
+        
+        Returns:
+            action: Integer action index
+        """
+        if training and np.random.random() < self.epsilon:
+            # Explore
+            return np.random.randint(self.action_dim)
+        else:
+            # Exploit
+            with torch.no_grad():
+                state_tensor = torch.FloatTensor(state).unsqueeze(0).to(self.device)
+                q_values = self.policy_net(state_tensor)
+                return torch.argmax(q_values).item()
+    
+    def store_transition(self, state, action, reward, next_state, done):
+        """Store transition in replay buffer"""
+        state_tensor = torch.FloatTensor(state).unsqueeze(0).to(self.device)
+        next_state_tensor = torch.FloatTensor(next_state).unsqueeze(0).to(self.device)
+        self.memory.push(state_tensor, action, reward, next_state_tensor, done)
+    
+    def update_epsilon(self):
+        """Update exploration rate"""
+        self.epsilon = max(self.config['epsilon_end'],
+                          self.config['epsilon_start'] * 
+                          self.config['epsilon_decay'] ** (self.steps_done / 1000))
+    
+    def compute_td_loss(self, batch):
+        """
+        Compute TD loss for a batch
+        
+        Args:
+            batch: Tuple of (states, actions, rewards, next_states, dones)
+        
+        Returns:
+            loss: Computed loss
+        """
+        states, actions, rewards, next_states, dones = batch
+        
+        # Current Q-values
+        current_q = self.policy_net(states).gather(1, actions)
+        
+        # Next Q-values from target network
+        with torch.no_grad():
+            next_q = self.target_net(next_states).max(1)[0].unsqueeze(1)
+        
+        # Compute target
+        target = rewards + self.config['gamma'] * next_q * (1 - dones)
+        
+        # Compute loss
+        loss = F.smooth_l1_loss(current_q, target)
+        
+        return loss
+    
+    def learn(self):
+        """Perform one learning step"""
+        if len(self.memory) < self.config['batch_size']:
+            return None
+        
+        # Sample batch
+        batch = self.memory.sample(self.config['batch_size'])
+        
+        # Compute loss
+        loss = self.compute_td_loss(batch)
+        
+        # Optimize
+        self.optimizer.zero_grad()
+        loss.backward()
+        
+        # Gradient clipping
+        torch.nn.utils.clip_grad_norm_(self.policy_net.parameters(), 10.0)
+        
+        self.optimizer.step()
+        
+        # Update target network
+        if self.steps_done % self.config['update_target_every'] == 0:
+            self.target_net.load_state_dict(self.policy_net.state_dict())
+        
+        return loss.item()
+    
+    def train_step(self, state, action, reward, next_state, done):
+        """
+        Perform one training step (store + learn)
+        
+        Returns:
+            loss: Loss value if learning happened, None otherwise
+        """
+        # Store transition
+        self.store_transition(state, action, reward, next_state, done)
+        
+        # Update counters
+        self.steps_done += 1
+        self.current_episode_reward += reward
+        self.current_episode_length += 1
+        
+        # Update epsilon
+        self.update_epsilon()
+        
+        # Learn if ready
+        loss = None
+        if (self.steps_done > self.config['learning_starts'] and 
+            self.steps_done % self.config['train_frequency'] == 0):
+            loss = self.learn()
+            if loss is not None:
+                self.losses.append(loss)
+        
+        # Handle episode end
+        if done:
+            self.episode_rewards.append(self.current_episode_reward)
+            self.episode_lengths.append(self.current_episode_length)
+            self.current_episode_reward = 0
+            self.current_episode_length = 0
+        
+        return loss
+    
+    def evaluate(self, env, num_episodes=10, render=False):
+        """
+        Evaluate agent performance
+        
+        Returns:
+            mean_reward: Average reward over episodes
+        """
+        total_rewards = []
+        
+        for episode in range(num_episodes):
+            state = env.reset()
+            done = False
+            episode_reward = 0
+            
+            while not done:
+                if render:
+                    env.render()
+                
+                action = self.select_action(state, training=False)
+                state, reward, done = env.step(action)
+                episode_reward += reward
+            
+            total_rewards.append(episode_reward)
+        
+        mean_reward = np.mean(total_rewards)
+        std_reward = np.std(total_rewards)
+        
+        return mean_reward, std_reward, total_rewards
+    
+    def save(self, path):
+        """Save agent state"""
+        torch.save({
+            'policy_net_state_dict': self.policy_net.state_dict(),
+            'target_net_state_dict': self.target_net.state_dict(),
+            'optimizer_state_dict': self.optimizer.state_dict(),
+            'steps_done': self.steps_done,
+            'epsilon': self.epsilon,
+            'episode_rewards': self.episode_rewards,
+            'losses': self.losses,
+            'config': self.config
+        }, path)
+    
+    def load(self, path):
+        """Load agent state"""
+        checkpoint = torch.load(path, map_location=self.device)
+        self.policy_net.load_state_dict(checkpoint['policy_net_state_dict'])
+        self.target_net.load_state_dict(checkpoint['target_net_state_dict'])
+        self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+        self.steps_done = checkpoint['steps_done']
+        self.epsilon = checkpoint['epsilon']
+        self.episode_rewards = checkpoint['episode_rewards']
+        self.losses = checkpoint['losses']
+        self.config.update(checkpoint['config'])
+
+def dqn_training_demo():
+    """Complete DQN training demonstration"""
+    
+    print("\n" + "="*70)
+    print("COMPLETE DQN TRAINING DEMONSTRATION")
+    print("="*70)
+    
+    # Create a simple environment
+    class SimpleGridWorld:
+        """Simple 10x10 grid world for DQN demo"""
+        
+        def __init__(self, size=10):
+            self.size = size
+            self.goal = (size-1, size-1)
+            self.start = (0, 0)
+            self.obstacles = [(2, 2), (3, 5), (6, 7), (8, 3)]
+            
+            # Actions: 0=up, 1=right, 2=down, 3=left
+            self.actions = [0, 1, 2, 3]
+            self.action_space = type('ActionSpace', (), {'n': 4})()
+            
+            self.reset()
+        
+        def reset(self):
+            """Reset environment"""
+            self.position = list(self.start)
+            return self._get_state()
+        
+        def step(self, action):
+            """Take action"""
+            r, c = self.position
+            
+            if action == 0:  # up
+                r = max(0, r - 1)
+            elif action == 1:  # right
+                c = min(self.size - 1, c + 1)
+            elif action == 2:  # down
+                r = min(self.size - 1, r + 1)
+            elif action == 3:  # left
+                c = max(0, c - 1)
+            
+            # Check obstacle
+            if (r, c) in self.obstacles:
+                # Stay in place, penalty
+                reward = -5
+                done = False
+            else:
+                self.position = [r, c]
+                
+                # Check goal
+                if (r, c) == self.goal:
+                    reward = 10
+                    done = True
+                else:
+                    reward = -1  # Step penalty
+                    done = False
+            
+            return self._get_state(), reward, done
+        
+        def _get_state(self):
+            """Get state as one-hot encoded position"""
+            state = np.zeros(self.size * self.size)
+            r, c = self.position
+            idx = r * self.size + c
+            state[idx] = 1
+            return state
+        
+        def render(self):
+            """Simple text render"""
+            grid = [['.' for _ in range(self.size)] for _ in range(self.size)]
+            
+            # Mark obstacles
+            for r, c in self.obstacles:
+                grid[r][c] = 'X'
+            
+            # Mark goal
+            grid[self.goal[0]][self.goal[1]] = 'G'
+            
+            # Mark agent
+            r, c = self.position
+            grid[r][c] = 'A'
+            
+            print("\nGrid:")
+            for row in grid:
+                print(' '.join(row))
+            print()
+    
+    print("\n1. INITIALIZING ENVIRONMENT AND AGENT...")
+    env = SimpleGridWorld(size=5)  # Smaller for faster training
+    state_dim = env.size * env.size  # 25 one-hot states
+    action_dim = env.action_space.n  # 4 actions
+    
+    print(f"   State dimension: {state_dim} (one-hot position)")
+    print(f"   Action dimension: {action_dim}")
+    print(f"   Goal: Reach (4,4) from (0,0)")
+    print(f"   Obstacles: {env.obstacles}")
+    
+    # Create DQN agent
+    agent = DQNAgent(state_dim, action_dim, config={
+        'buffer_size': 10000,
+        'batch_size': 32,
+        'learning_starts': 1000,
+        'epsilon_decay': 0.999,
+        'update_target_every': 500
+    })
+    
+    print("\n2. TRAINING AGENT...")
+    print("   (This will take a moment...)")
+    
+    num_episodes = 500
+    print_progress_every = 50
+    
+    for episode in range(num_episodes):
+        state = env.reset()
+        done = False
+        episode_losses = []
+        
+        while not done:
+            # Select action
+            action = agent.select_action(state, training=True)
+            
+            # Take action
+            next_state, reward, done = env.step(action)
+            
+            # Train
+            loss = agent.train_step(state, action, reward, next_state, done)
+            if loss is not None:
+                episode_losses.append(loss)
+            
+            state = next_state
+        
+        # Print progress
+        if (episode + 1) % print_progress_every == 0:
+            avg_reward = np.mean(agent.episode_rewards[-print_progress_every:])
+            avg_length = np.mean(agent.episode_lengths[-print_progress_every:])
+            avg_loss = np.mean(episode_losses) if episode_losses else 0
+            
+            print(f"   Episode {episode + 1:4d} | "
+                  f"Avg Reward: {avg_reward:6.2f} | "
+                  f"Avg Length: {avg_length:5.1f} | "
+                  f"Epsilon: {agent.epsilon:.3f} | "
+                  f"Loss: {avg_loss:.4f}")
+    
+    print("\n3. VISUALIZING RESULTS...")
+    
+    # Create comprehensive visualization
+    fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+    
+    # Plot 1: Learning curve (rewards)
+    ax = axes[0, 0]
+    window = 20
+    if len(agent.episode_rewards) > window:
+        smoothed_rewards = np.convolve(agent.episode_rewards, 
+                                      np.ones(window)/window, 
+                                      mode='valid')
+        ax.plot(smoothed_rewards)
+        ax.set_xlabel('Episode')
+        ax.set_ylabel(f'Average Reward ({window}-episode window)')
+        ax.set_title('Learning Curve')
+        ax.grid(True, alpha=0.3)
+        
+        # Mark best performance
+        best_idx = np.argmax(smoothed_rewards)
+        ax.axvline(x=best_idx, color='green', linestyle='--', alpha=0.5,
+                  label=f'Best: {smoothed_rewards[best_idx]:.2f}')
+        ax.legend()
+    
+    # Plot 2: Episode lengths
+    ax = axes[0, 1]
+    if len(agent.episode_lengths) > window:
+        smoothed_lengths = np.convolve(agent.episode_lengths,
+                                      np.ones(window)/window,
+                                      mode='valid')
+        ax.plot(smoothed_lengths)
+        ax.set_xlabel('Episode')
+        ax.set_ylabel(f'Average Length ({window}-episode window)')
+        ax.set_title('Episode Lengths')
+        ax.grid(True, alpha=0.3)
+        
+        # Optimal path length (8 steps minimum)
+        ax.axhline(y=8, color='red', linestyle='--', alpha=0.5,
+                  label='Optimal (8 steps)')
+        ax.legend()
+    
+    # Plot 3: Loss over time
+    ax = axes[0, 2]
+    if agent.losses:
+        loss_window = max(1, len(agent.losses) // 100)
+        if loss_window > 1:
+            smoothed_losses = np.convolve(agent.losses,
+                                         np.ones(loss_window)/loss_window,
+                                         mode='valid')
+            ax.plot(smoothed_losses)
+            ax.set_xlabel('Training Step')
+            ax.set_ylabel(f'Smoothed Loss (window={loss_window})')
+            ax.set_title('Training Loss')
+            ax.set_yscale('log')
+            ax.grid(True, alpha=0.3)
+    
+    # Plot 4: Epsilon decay
+    ax = axes[1, 0]
+    # Simulate epsilon decay for visualization
+    epsilons = []
+    steps = np.arange(0, agent.steps_done, 100)
+    for step in steps:
+        eps = max(agent.config['epsilon_end'],
+                 agent.config['epsilon_start'] * 
+                 agent.config['epsilon_decay'] ** (step / 1000))
+        epsilons.append(eps)
+    
+    ax.plot(steps, epsilons)
+    ax.set_xlabel('Training Steps')
+    ax.set_ylabel('Epsilon')
+    ax.set_title('Exploration Rate Decay')
+    ax.grid(True, alpha=0.3)
+    
+    # Plot 5: Final policy visualization
+    ax = axes[1, 1]
+    
+    # Create policy grid
+    policy_grid = np.zeros((env.size, env.size))
+    value_grid = np.zeros((env.size, env.size))
+    
+    for r in range(env.size):
+        for c in range(env.size):
+            # Create state
+            state = np.zeros(state_dim)
+            idx = r * env.size + c
+            state[idx] = 1
+            
+            # Get action and value
+            with torch.no_grad():
+                state_tensor = torch.FloatTensor(state).unsqueeze(0).to(agent.device)
+                q_values = agent.policy_net(state_tensor)
+                action = torch.argmax(q_values).item()
+                value = torch.max(q_values).item()
+            
+            policy_grid[r, c] = action
+            value_grid[r, c] = value
+    
+    # Show policy with arrows
+    action_symbols = {0: '↑', 1: '→', 2: '↓', 3: '←'}
+    
+    im = ax.imshow(value_grid, cmap='viridis', alpha=0.7)
+    
+    for r in range(env.size):
+        for c in range(env.size):
+            action = int(policy_grid[r, c])
+            symbol = action_symbols.get(action, '?')
+            ax.text(c, r, symbol, ha='center', va='center', 
+                   fontsize=12, fontweight='bold', color='white')
+    
+    # Mark obstacles
+    for r, c in env.obstacles:
+        ax.add_patch(plt.Rectangle((c-0.5, r-0.5), 1, 1,
+                                 fill=False, edgecolor='red', linewidth=2))
+    
+    # Mark start and goal
+    ax.text(env.start[1], env.start[0], 'S', ha='center', va='center',
+           fontsize=14, fontweight='bold', color='white')
+    ax.text(env.goal[1], env.goal[0], 'G', ha='center', va='center',
+           fontsize=14, fontweight='bold', color='white')
+    
+    ax.set_title('Learned Policy and Values')
+    ax.set_xlabel('Column')
+    ax.set_ylabel('Row')
+    plt.colorbar(im, ax=ax, label='State Value')
+    
+    # Plot 6: Q-value distribution
+    ax = axes[1, 2]
+    
+    # Collect all Q-values
+    all_q_values = []
+    for r in range(env.size):
+        for c in range(env.size):
+            state = np.zeros(state_dim)
+            idx = r * env.size + c
+            state[idx] = 1
+            
+            with torch.no_grad():
+                state_tensor = torch.FloatTensor(state).unsqueeze(0).to(agent.device)
+                q_values = agent.policy_net(state_tensor).cpu().numpy().flatten()
+                all_q_values.extend(q_values)
+    
+    ax.hist(all_q_values, bins=30, alpha=0.7, edgecolor='black')
+    ax.set_xlabel('Q-value')
+    ax.set_ylabel('Frequency')
+    ax.set_title('Q-value Distribution')
+    ax.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n4. EVALUATING LEARNED AGENT...")
+    
+    # Run evaluation
+    mean_reward, std_reward, eval_rewards = agent.evaluate(env, num_episodes=20)
+    
+    print(f"\n   Evaluation over 20 episodes:")
+    print(f"   Average reward: {mean_reward:.2f} ± {std_reward:.2f}")
+    print(f"   Best episode: {np.max(eval_rewards):.2f}")
+    print(f"   Worst episode: {np.min(eval_rewards):.2f}")
+    
+    # Success rate (positive reward means reached goal)
+    success_rate = sum(1 for r in eval_rewards if r > 0) / len(eval_rewards)
+    print(f"   Success rate: {success_rate:.1%}")
+    
+    print("\n5. DEMONSTRATING LEARNED BEHAVIOR...")
+    
+    print("\n   Running demonstration episode:")
+    state = env.reset()
+    done = False
+    total_reward = 0
+    steps = 0
+    
+    positions = []
+    
+    while not done and steps < 50:
+        action = agent.select_action(state, training=False)
+        state, reward, done = env.step(action)
+        
+        # Decode position from one-hot
+        pos = np.argmax(state)
+        r = pos // env.size
+        c = pos % env.size
+        positions.append((r, c))
+        
+        total_reward += reward
+        steps += 1
+    
+    print(f"   Total reward: {total_reward}")
+    print(f"   Steps taken: {steps}")
+    print(f"   Path: {positions[:10]}...")  # Show first 10 positions
+    
+    # Visualize path
+    plt.figure(figsize=(8, 8))
+    
+    # Create grid
+    for r in range(env.size):
+        for c in range(env.size):
+            if (r, c) == env.start:
+                color = 'lightgreen'
+            elif (r, c) == env.goal:
+                color = 'lightcoral'
+            elif (r, c) in env.obstacles:
+                color = 'gray'
+            else:
+                color = 'white'
+            
+            plt.gca().add_patch(plt.Rectangle((c-0.5, r-0.5), 1, 1,
+                                           facecolor=color, edgecolor='black'))
+    
+    # Plot path
+    if positions:
+        positions = np.array(positions)
+        plt.plot(positions[:, 1], positions[:, 0], 'b-', linewidth=2, alpha=0.7)
+        plt.scatter(positions[:, 1], positions[:, 0], c=range(len(positions)),
+                   cmap='viridis', s=50, zorder=5)
+        
+        # Mark start and end
+        plt.scatter([env.start[1]], [env.start[0]], color='green', 
+                   s=200, marker='o', label='Start', zorder=10)
+        plt.scatter([env.goal[1]], [env.goal[0]], color='red',
+                   s=200, marker='*', label='Goal', zorder=10)
+    
+    plt.xlim(-0.5, env.size - 0.5)
+    plt.ylim(-0.5, env.size - 0.5)
+    plt.gca().invert_yaxis()  # So (0,0) is top-left
+    plt.xlabel('Column')
+    plt.ylabel('Row')
+    plt.title('Learned Path Demonstration')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n6. KEY INSIGHTS FROM DQN TRAINING:")
+    
+    print("\n   What worked well:")
+    print("   1. Experience replay stabilized learning")
+    print("   2. Target network prevented divergence")
+    print("   3. Epsilon decay balanced exploration/exploitation")
+    
+    print("\n   Challenges observed:")
+    print("   1. Needed sufficient exploration early on")
+    print("   2. Learning rate crucial for convergence")
+    print("   3. Buffer size affects sample diversity")
+    
+    print("\n   Improvements to try:")
+    print("   1. Double DQN: Reduce overestimation bias")
+    print("   2. Dueling DQN: Separate value and advantage")
+    print("   3. Prioritized replay: Learn from important experiences")
+    
+    return agent, env
+
+# Run complete DQN training demo
+dqn_agent, demo_env = dqn_training_demo()
+```
+
+#### **8.6 Advanced DQN Variants**
+
+```python
+class AdvancedDQNVariants:
+    """Implement advanced DQN variants"""
+    
+    @staticmethod
+    def double_dqn_loss(policy_net, target_net, batch, gamma=0.99):
+        """
+        Double DQN loss calculation
+        
+        Reduces overestimation bias by using policy network
+        to select actions, target network to evaluate them
+        """
+        states, actions, rewards, next_states, dones = batch
+        
+        # Current Q-values
+        current_q = policy_net(states).gather(1, actions)
+        
+        # Double DQN: use policy net to select actions
+        with torch.no_grad():
+            # Select actions using policy network
+            next_actions = policy_net(next_states).argmax(1, keepdim=True)
+            
+            # Evaluate using target network
+            next_q = target_net(next_states).gather(1, next_actions)
+            
+            # Compute target
+            target = rewards + gamma * next_q * (1 - dones)
+        
+        # Compute loss
+        loss = F.smooth_l1_loss(current_q, target)
+        
+        return loss
+    
+    @staticmethod
+    def dueling_dqn_network(input_dim, hidden_dim, n_actions):
+        """
+        Dueling DQN network architecture
+        
+        Separates value and advantage streams:
+        Q(s,a) = V(s) + A(s,a) - mean(A(s,:))
+        """
+        class DuelingDQN(nn.Module):
+            def __init__(self, input_dim, hidden_dim, n_actions):
+                super(DuelingDQN, self).__init__()
+                
+                # Shared feature layer
+                self.feature = nn.Sequential(
+                    nn.Linear(input_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, hidden_dim),
+                    nn.ReLU()
+                )
+                
+                # Value stream
+                self.value_stream = nn.Sequential(
+                    nn.Linear(hidden_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, 1)
+                )
+                
+                # Advantage stream
+                self.advantage_stream = nn.Sequential(
+                    nn.Linear(hidden_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, n_actions)
+                )
+            
+            def forward(self, x):
+                features = self.feature(x)
+                
+                value = self.value_stream(features)
+                advantage = self.advantage_stream(features)
+                
+                # Combine: Q(s,a) = V(s) + A(s,a) - mean(A(s,:))
+                q_values = value + advantage - advantage.mean(1, keepdim=True)
+                
+                return q_values
+        
+        return DuelingDQN(input_dim, hidden_dim, n_actions)
+    
+    @staticmethod
+    def noisy_linear(in_features, out_features, sigma_init=0.5):
+        """
+        Noisy linear layer for exploration
+        
+        Uses parameterized noise for exploration
+        instead of epsilon-greedy
+        """
+        class NoisyLinear(nn.Module):
+            def __init__(self, in_features, out_features, sigma_init):
+                super(NoisyLinear, self).__init__()
+                
+                self.in_features = in_features
+                self.out_features = out_features
+                
+                # Learnable parameters
+                self.mu_weight = nn.Parameter(torch.Tensor(out_features, in_features))
+                self.sigma_weight = nn.Parameter(torch.Tensor(out_features, in_features))
+                self.mu_bias = nn.Parameter(torch.Tensor(out_features))
+                self.sigma_bias = nn.Parameter(torch.Tensor(out_features))
+                
+                # Register noise buffers
+                self.register_buffer('epsilon_weight', torch.Tensor(out_features, in_features))
+                self.register_buffer('epsilon_bias', torch.Tensor(out_features))
+                
+                # Initialize
+                self.reset_parameters(sigma_init)
+                self.reset_noise()
+            
+            def reset_parameters(self, sigma_init):
+                # Initialize mu weights (like normal linear layer)
+                bound = 1 / np.sqrt(self.in_features)
+                self.mu_weight.data.uniform_(-bound, bound)
+                self.mu_bias.data.uniform_(-bound, bound)
+                
+                # Initialize sigma weights
+                self.sigma_weight.data.fill_(sigma_init / np.sqrt(self.in_features))
+                self.sigma_bias.data.fill_(sigma_init / np.sqrt(self.out_features))
+            
+            def reset_noise(self):
+                # Sample new noise
+                epsilon_in = self._scale_noise(self.in_features)
+                epsilon_out = self._scale_noise(self.out_features)
+                
+                self.epsilon_weight.copy_(epsilon_out.ger(epsilon_in))
+                self.epsilon_bias.copy_(epsilon_out)
+            
+            def _scale_noise(self, size):
+                x = torch.randn(size)
+                return x.sign().mul(x.abs().sqrt())
+            
+            def forward(self, x):
+                # Noisy weights
+                weight = self.mu_weight + self.sigma_weight * self.epsilon_weight
+                bias = self.mu_bias + self.sigma_bias * self.epsilon_bias
+                
+                return F.linear(x, weight, bias)
+        
+        return NoisyLinear(in_features, out_features, sigma_init)
+    
+    @staticmethod
+    def multi_step_dqn_loss(policy_net, target_net, batch, gamma=0.99, n_steps=3):
+        """
+        Multi-step DQN loss
+        
+        Uses n-step returns instead of 1-step returns
+        """
+        states, actions, rewards, next_states, dones = batch
+        
+        # Current Q-values
+        current_q = policy_net(states).gather(1, actions)
+        
+        # Compute n-step returns
+        with torch.no_grad():
+            # For simplicity, assume batch contains n-step transitions
+            # In practice, you'd need to store n-step transitions in buffer
+            n_step_returns = torch.zeros_like(rewards)
+            
+            # Bootstrap with target network
+            final_next_q = target_net(next_states).max(1, keepdim=True)[0]
+            
+            # Compute n-step return
+            cumulative_gamma = gamma ** n_steps
+            n_step_returns = rewards.clone()
+            
+            for i in range(1, n_steps):
+                n_step_returns += (gamma ** i) * rewards.roll(-i, dims=0)
+                # Handle episode boundaries
+                mask = (dones.roll(-i, dims=0) == 0).float()
+                n_step_returns *= mask
+            
+            n_step_returns += cumulative_gamma * final_next_q * (1 - dones)
+        
+        # Compute loss
+        loss = F.smooth_l1_loss(current_q, n_step_returns)
+        
+        return loss
+
+def advanced_dqn_comparison():
+    """Compare advanced DQN variants"""
+    
+    print("\n" + "="*70)
+    print("ADVANCED DQN VARIANTS COMPARISON")
+    print("="*70)
+    
+    print("\n1. DOUBLE DQN:")
+    print("   Problem: Q-learning overestimates Q-values")
+    print("   Solution: Use different networks for action selection and evaluation")
+    print("   Formula: target = r + γ Q_target(s', argmax_a Q(s',a))")
+    
+    print("\n2. DUELING DQN:")
+    print("   Insight: Value of state and advantage of action can be separated")
+    print("   Architecture: Two streams → V(s) and A(s,a)")
+    print("   Formula: Q(s,a) = V(s) + A(s,a) - mean_a A(s,a)")
+    
+    print("\n3. PRIORITIZED EXPERIENCE REPLAY:")
+    print("   Insight: Not all experiences are equally important")
+    print("   Solution: Sample transitions with probability ∝ TD error")
+    print("   Benefit: Faster learning, focus on surprising experiences")
+    
+    print("\n4. MULTI-STEP LEARNING:")
+    print("   Problem: 1-step TD has high bias")
+    print("   Solution: Use n-step returns")
+    print("   Tradeoff: Between TD (bias) and MC (variance)")
+    
+    print("\n5. NOISY NETS:")
+    print("   Problem: Epsilon-greedy explores randomly")
+    print("   Solution: Add parameterized noise to weights")
+    print("   Benefit: State-dependent exploration")
+    
+    print("\n6. DISTRIBUTIONAL DQN:")
+    print("   Insight: Learn distribution of returns, not just expectation")
+    print("   Architecture: Output probability distribution over returns")
+    print("   Benefit: Better risk assessment, richer learning signal")
+    
+    print("\n7. RAINBOW DQN:")
+    print("   Combines all 7 improvements:")
+    print("   1. Double DQN")
+    print("   2. Dueling architecture")
+    print("   3. Prioritized replay")
+    print("   4. Multi-step learning")
+    print("   5. Noisy nets")
+    print("   6. Distributional RL")
+    print("   7. N-step returns")
+    
+    # Create a simple comparison
+    class ComparisonEnv:
+        def __init__(self):
+            self.n_states = 20
+            self.actions = [0, 1]
+            self.action_space = type('ActionSpace', (), {'n': 2})()
+            
+        def reset(self):
+            return np.random.randint(self.n_states)
+        
+        def step(self, action):
+            state = np.random.randint(self.n_states)
+            reward = np.sin(state/self.n_states * 2*np.pi) + np.random.normal(0, 0.1)
+            done = np.random.random() < 0.1
+            return state, reward, done
+    
+    env = ComparisonEnv()
+    state_dim = 20  # One-hot encoding
+    action_dim = 2
+    
+    # Test different variants
+    variants = {
+        'Vanilla DQN': SimpleDQN(state_dim, 64, action_dim),
+        'Double DQN': SimpleDQN(state_dim, 64, action_dim),
+        'Dueling DQN': AdvancedDQNVariants.dueling_dqn_network(state_dim, 64, action_dim)
+    }
+    
+    # Simple training comparison
+    num_episodes = 200
+    results = {name: [] for name in variants}
+    
+    for name, network in variants.items():
+        print(f"\nTraining {name}...")
+        
+        optimizer = optim.Adam(network.parameters(), lr=0.001)
+        buffer = ReplayBuffer(1000, device='cpu')
+        
+        episode_rewards = []
+        
+        for episode in range(num_episodes):
+            state = env.reset()
+            state_onehot = np.zeros(state_dim)
+            state_onehot[state] = 1
+            
+            done = False
+            episode_reward = 0
+            
+            while not done:
+                # Select action
+                state_tensor = torch.FloatTensor(state_onehot).unsqueeze(0)
+                q_values = network(state_tensor)
+                action = torch.argmax(q_values).item() if np.random.random() > 0.1 else np.random.randint(2)
+                
+                # Take step
+                next_state, reward, done = env.step(action)
+                next_state_onehot = np.zeros(state_dim)
+                next_state_onehot[next_state] = 1
+                
+                # Store
+                buffer.push(torch.FloatTensor(state_onehot).unsqueeze(0),
+                          action, reward, 
+                          torch.FloatTensor(next_state_onehot).unsqueeze(0),
+                          done)
+                
+                # Learn if buffer has enough samples
+                if len(buffer) >= 32:
+                    batch = buffer.sample(32)
+                    states, actions, rewards, next_states, dones = batch
+                    
+                    # Compute loss based on variant
+                    if name == 'Vanilla DQN' or name == 'Dueling DQN':
+                        current_q = network(states).gather(1, actions)
+                        with torch.no_grad():
+                            next_q = network(next_states).max(1)[0].unsqueeze(1)
+                            target = rewards + 0.99 * next_q * (1 - dones)
+                    
+                    elif name == 'Double DQN':
+                        # For Double DQN, we'd use a target network in practice
+                        # This is a simplified version
+                        current_q = network(states).gather(1, actions)
+                        with torch.no_grad():
+                            next_actions = network(next_states).argmax(1, keepdim=True)
+                            next_q = network(next_states).gather(1, next_actions)
+                            target = rewards + 0.99 * next_q * (1 - dones)
+                    
+                    loss = F.mse_loss(current_q, target)
+                    
+                    # Optimize
+                    optimizer.zero_grad()
+                    loss.backward()
+                    optimizer.step()
+                
+                episode_reward += reward
+                state_onehot = next_state_onehot
+            
+            episode_rewards.append(episode_reward)
+        
+        results[name] = episode_rewards
+    
+    # Plot comparison
+    plt.figure(figsize=(12, 8))
+    
+    # Plot 1: Learning curves
+    plt.subplot(2, 2, 1)
+    window = 10
+    for name, rewards in results.items():
+        if len(rewards) > window:
+            smoothed = np.convolve(rewards, np.ones(window)/window, mode='valid')
+            plt.plot(smoothed, label=name, linewidth=2)
+    
+    plt.xlabel('Episode')
+    plt.ylabel(f'Average Reward ({window}-episode window)')
+    plt.title('Learning Curve Comparison')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # Plot 2: Final performance
+    plt.subplot(2, 2, 2)
+    final_performance = {name: np.mean(rewards[-20:]) for name, rewards in results.items()}
+    
+    names = list(final_performance.keys())
+    values = list(final_performance.values())
+    
+    bars = plt.bar(names, values, alpha=0.7)
+    plt.ylabel('Average Reward (last 20 episodes)')
+    plt.title('Final Performance')
+    plt.xticks(rotation=15)
+    
+    # Add value labels
+    for bar, value in zip(bars, values):
+        plt.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.01,
+                f'{value:.3f}', ha='center', va='bottom')
+    
+    # Plot 3: Architecture visualization
+    plt.subplot(2, 2, 3)
+    
+    # Draw simple architecture diagrams
+    architectures = {
+        'Vanilla DQN': 'State → [FC] → [FC] → Q-values',
+        'Double DQN': 'Two networks\nSelect: Policy net\nEvaluate: Target net',
+        'Dueling DQN': 'State → Shared → [Value] + [Advantage] → Q-values'
+    }
+    
+    y_pos = 0.8
+    for name, desc in architectures.items():
+        plt.text(0.1, y_pos, f'{name}:', fontweight='bold', fontsize=10)
+        plt.text(0.2, y_pos - 0.1, desc, fontsize=9)
+        y_pos -= 0.25
+    
+    plt.xlim(0, 1)
+    plt.ylim(0, 1)
+    plt.axis('off')
+    plt.title('Architecture Comparison')
+    
+    # Plot 4: Relative improvement
+    plt.subplot(2, 2, 4)
+    baseline = final_performance['Vanilla DQN']
+    improvements = {}
+    
+    for name, value in final_performance.items():
+        if name != 'Vanilla DQN':
+            improvement = (value - baseline) / abs(baseline) * 100
+            improvements[name] = improvement
+    
+    if improvements:
+        names = list(improvements.keys())
+        values = list(improvements.values())
+        colors = ['green' if v > 0 else 'red' for v in values]
+        
+        bars = plt.bar(names, values, color=colors, alpha=0.7)
+        plt.ylabel('Improvement over Vanilla DQN (%)')
+        plt.title('Relative Performance Gain')
+        plt.axhline(y=0, color='black', linestyle='-', linewidth=0.5)
+        
+        # Add value labels
+        for bar, value in zip(bars, values):
+            plt.text(bar.get_x() + bar.get_width()/2, 
+                    bar.get_height() + (1 if value > 0 else -3),
+                    f'{value:+.1f}%', ha='center', va='bottom' if value > 0 else 'top')
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\nKEY TAKEAWAYS:")
+    print("\n1. Vanilla DQN:")
+    print("   - Foundation, but has limitations")
+    print("   - Suffers from overestimation bias")
+    
+    print("\n2. Double DQN:")
+    print("   - Simple but effective improvement")
+    print("   - Reduces overestimation significantly")
+    
+    print("\n3. Dueling DQN:")
+    print("   - Better value function learning")
+    print("   - Especially helpful when many actions have similar values")
+    
+    print("\n4. Rainbow DQN:")
+    print("   - State-of-the-art for discrete actions")
+    print("   - Combines all improvements synergistically")
+    
+    print("\nRECOMMENDATIONS:")
+    print("1. Start with Double DQN (easiest improvement)")
+    print("2. Add Dueling architecture for complex environments")
+    print("3. Use Prioritized Replay for sample efficiency")
+    print("4. Try Rainbow for maximum performance")
+    
+    return results
+
+# Run advanced DQN comparison
+advanced_results = advanced_dqn_comparison()
+```
+
+**Chapter 8 Key Takeaways:**
+
+1. **The DQN Breakthrough (2013-2015):**
+   - First to learn directly from pixels
+   - Human-level performance on Atari games
+   - Key innovations: Experience replay + Target networks
+
+2. **Neural Networks as Function Approximators:**
+   - Can handle high-dimensional inputs
+   - Learn features automatically (no manual engineering)
+   - Universal function approximators
+
+3. **Experience Replay:**
+   - Stores (s, a, r, s', done) in circular buffer
+   - Samples random mini-batches
+   - Breaks temporal correlations
+   - Increases data efficiency
+
+4. **Target Networks:**
+   - Separate network for computing targets
+   - Updated slowly (hard or soft updates)
+   - Stabilizes learning by fixing targets temporarily
+
+5. **Complete DQN Algorithm:**
+   ```
+   Initialize replay buffer D, Q-network θ, target network θ'
+   for episode = 1 to M:
+       Initialize state s
+       for t = 1 to T:
+           With probability ε select random action a
+           Otherwise a = argmax_a Q(s,a; θ)
+           Execute a, observe r, s'
+           Store (s,a,r,s',done) in D
+           Sample random batch from D
+           Compute targets using θ'
+           Update θ with gradient descent
+           Every C steps: θ' ← θ
+   ```
+
+6. **Advanced Variants:**
+   - **Double DQN:** Reduces overestimation bias
+   - **Dueling DQN:** Separates value and advantage
+   - **Prioritized Replay:** Samples important transitions
+   - **Multi-step Learning:** Uses n-step returns
+   - **Noisy Nets:** Parameterized noise for exploration
+   - **Distributional DQN:** Learns value distributions
+   - **Rainbow DQN:** Combines all improvements
+
+7. **Practical Implementation Tips:**
+   - Start with simple environments
+   - Monitor loss and reward curves
+   - Tune learning rate and exploration schedule
+   - Use gradient clipping for stability
+   - Visualize learned policies and value functions
+
+---
+
