@@ -9075,3 +9075,2399 @@ advanced_results = advanced_dqn_comparison()
 
 ---
 
+# **CHAPTER 9: Policy Gradients: Direct Action Optimization**
+
+#### **9.1 A Different Philosophy: Direct Policy Learning**
+
+**Analogy: The Sculptor vs The Architect**
+- **Value-based methods (DQN):** Like an architect who calculates the value of each brick, then decides where to place them
+- **Policy gradients:** Like a sculptor who directly shapes the clay, adjusting based on the final sculpture's beauty
+
+```python
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import torch.optim as optim
+import numpy as np
+import matplotlib.pyplot as plt
+from collections import deque, namedtuple
+import random
+import gym
+
+class PolicyGradientIntroduction:
+    """Introduction to Policy Gradient Methods"""
+    
+    def __init__(self):
+        self.explain_fundamentals()
+    
+    def explain_fundamentals(self):
+        """Explain the fundamental concepts"""
+        print("="*70)
+        print("POLICY GRADIENTS: DIRECT ACTION OPTIMIZATION")
+        print("="*70)
+        
+        print("\nTHE PHILOSOPHICAL DIFFERENCE:")
+        print("\nValue-Based Methods (DQN, Q-learning):")
+        print("1. Learn value function Q(s,a)")
+        print("2. Policy is implicit: π(s) = argmax_a Q(s,a)")
+        print("3. Works well for discrete actions")
+        
+        print("\nPolicy-Based Methods (Policy Gradients):")
+        print("1. Directly learn policy π_θ(a|s)")
+        print("2. Outputs action probabilities")
+        print("3. Can handle continuous actions naturally")
+        
+        print("\n" + "-"*70)
+        print("WHEN TO USE POLICY GRADIENTS:")
+        print("-"*70)
+        
+        scenarios = [
+            ("Continuous action spaces", "Robotics, physics control"),
+            ("Stochastic policies needed", "Game theory, adversarial settings"),
+            ("Natural exploration", "Learns distribution, not just greedy"),
+            ("Simplicity", "Direct optimization of what we care about")
+        ]
+        
+        for scenario, example in scenarios:
+            print(f"✓ {scenario:30s}: {example}")
+        
+        print("\n" + "-"*70)
+        print("THE CORE IDEA:")
+        print("-"*70)
+        
+        print("\nInstead of: Learn values → Derive policy")
+        print("We do:      Directly optimize policy parameters θ")
+        print("\nObjective: Maximize expected return J(θ) = E[Σγ^t r_t]")
+        print("Update:    θ ← θ + α ∇_θ J(θ)")
+        
+        # Mathematical formulation
+        print("\n" + "-"*70)
+        print("MATHEMATICAL FORMULATION:")
+        print("-"*70)
+        
+        equations = [
+            ("Policy", "π_θ(a|s) = probability of action a in state s"),
+            ("Objective", "J(θ) = E_{τ∼π_θ}[Σ_{t=0}^T γ^t r_t]"),
+            ("Gradient", "∇_θ J(θ) = E_{τ∼π_θ}[Σ_t ∇_θ log π_θ(a_t|s_t) G_t]"),
+            ("Update", "θ ← θ + α ∇_θ J(θ)")
+        ]
+        
+        for name, eq in equations:
+            print(f"\n{name:12s}: {eq}")
+    
+    def visualize_policy_vs_value(self):
+        """Visualize difference between policy and value functions"""
+        
+        # Create a simple 1D environment
+        states = np.linspace(-2, 2, 100)
+        
+        # Value function (hypothetical)
+        values = -states**2 + 2
+        
+        # Policy (hypothetical)
+        # Mean action increases with state
+        policy_means = np.tanh(states)
+        policy_stds = 0.3 * np.ones_like(states)
+        
+        # Plot comparison
+        fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+        
+        # Value function plot
+        ax = axes[0]
+        ax.plot(states, values, 'b-', linewidth=3, label='V(s)')
+        ax.set_xlabel('State s')
+        ax.set_ylabel('Value V(s)')
+        ax.set_title('Value-Based Approach')
+        ax.grid(True, alpha=0.3)
+        ax.legend()
+        
+        # Add greedy policy arrows
+        for s, v in zip(states[::20], values[::20]):
+            # Greedy action: move toward higher value
+            ax.arrow(s, v-0.1, 0.1 if s < 0 else -0.1, 0, 
+                    head_width=0.05, head_length=0.1, fc='red', ec='red', alpha=0.5)
+        
+        # Policy plot
+        ax = axes[1]
+        
+        # Show policy as distribution
+        for s, mean, std in zip(states[::10], policy_means[::10], policy_stds[::10]):
+            # Plot Gaussian distribution
+            actions = np.linspace(-2, 2, 50)
+            pdf = np.exp(-0.5 * ((actions - mean) / std) ** 2) / (std * np.sqrt(2 * np.pi))
+            ax.plot(actions, pdf * 0.5 + s/5, 'b-', alpha=0.5)
+        
+        ax.set_xlabel('Action a')
+        ax.set_ylabel('State s (offset)')
+        ax.set_title('Policy-Based Approach: π(a|s)')
+        ax.grid(True, alpha=0.3)
+        
+        # Add mean action line
+        ax.plot(policy_means, states/5, 'r--', linewidth=2, label='Mean action')
+        ax.legend()
+        
+        plt.tight_layout()
+        plt.show()
+        
+        print("\nVISUAL INTERPRETATION:")
+        print("Left: Value function - learn value, derive greedy policy")
+        print("Right: Policy - directly learn action probabilities")
+
+# Initialize introduction
+pg_intro = PolicyGradientIntroduction()
+pg_intro.visualize_policy_vs_value()
+```
+
+#### **9.2 The Policy Gradient Theorem**
+
+```python
+class PolicyGradientTheorem:
+    """Understanding and implementing the Policy Gradient Theorem"""
+    
+    def __init__(self):
+        self.explain_theorem()
+    
+    def explain_theorem(self):
+        """Explain the Policy Gradient Theorem"""
+        print("="*70)
+        print("THE POLICY GRADIENT THEOREM")
+        print("="*70)
+        
+        print("\nTHE PROBLEM:")
+        print("How to compute ∇_θ J(θ) when J(θ) depends on:")
+        print("1. Action selection (depends on θ)")
+        print("2. State distribution (depends on θ)")
+        print("3. Rewards (depend on environment)")
+        
+        print("\n" + "-"*70)
+        print("THE BREAKTHROUGH:")
+        print("-"*70)
+        
+        print("\nPolicy Gradient Theorem (Sutton et al., 2000):")
+        print("∇_θ J(θ) = E_{τ∼π_θ}[Σ_t ∇_θ log π_θ(a_t|s_t) G_t]")
+        
+        print("\nWhere:")
+        print("• τ = (s_0, a_0, r_0, s_1, a_1, r_1, ...) is a trajectory")
+        print("• G_t = Σ_{k=t}^T γ^{k-t} r_k is the return from time t")
+        print("• π_θ(a_t|s_t) is the policy probability")
+        print("• ∇_θ log π_θ(a_t|s_t) is the score function")
+        
+        print("\n" + "-"*70)
+        print("WHY IT'S AMAZING:")
+        print("-"*70)
+        
+        amazing_facts = [
+            ("No need for model", "Works in unknown environments"),
+            ("Handles continuous actions", "Natural for robotics"),
+            ("Stochastic policies", "Exploration built-in"),
+            ("Simple implementation", "Just need log probabilities")
+        ]
+        
+        for fact, reason in amazing_facts:
+            print(f"✓ {fact:25s}: {reason}")
+    
+    def derive_theorem(self):
+        """Step-by-step derivation of the theorem"""
+        print("\n" + "="*70)
+        print("STEP-BY-STEP DERIVATION")
+        print("="*70)
+        
+        steps = [
+            ("1. Objective", "J(θ) = Σ_τ P(τ|θ) R(τ)"),
+            ("2. Gradient", "∇_θ J(θ) = Σ_τ ∇_θ P(τ|θ) R(τ)"),
+            ("3. Log trick", "∇_θ P(τ|θ) = P(τ|θ) ∇_θ log P(τ|θ)"),
+            ("4. Trajectory prob", "P(τ|θ) = Π_t π_θ(a_t|s_t) P(s_{t+1}|s_t,a_t)"),
+            ("5. Log trajectory", "log P(τ|θ) = Σ_t [log π_θ(a_t|s_t) + log P(s_{t+1}|s_t,a_t)]"),
+            ("6. Gradient", "∇_θ log P(τ|θ) = Σ_t ∇_θ log π_θ(a_t|s_t)"),
+            ("7. Final form", "∇_θ J(θ) = E_τ[Σ_t ∇_θ log π_θ(a_t|s_t) R(τ)]"),
+            ("8. Causality", "∇_θ J(θ) = E_τ[Σ_t ∇_θ log π_θ(a_t|s_t) G_t]")
+        ]
+        
+        for step, equation in steps:
+            print(f"\n{step:20s}: {equation}")
+        
+        print("\nKEY INSIGHTS:")
+        print("1. Environment dynamics P(s'|s,a) don't depend on θ")
+        print("2. Only need log probabilities of actions")
+        print("3. Future rewards don't affect past action gradients")
+    
+    def simple_implementation(self):
+        """Simple implementation of policy gradient"""
+        print("\n" + "="*70)
+        print("SIMPLE IMPLEMENTATION")
+        print("="*70)
+        
+        class SimplePolicyNetwork(nn.Module):
+            """Simple policy network for discrete actions"""
+            def __init__(self, input_dim, hidden_dim, output_dim):
+                super().__init__()
+                self.net = nn.Sequential(
+                    nn.Linear(input_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, output_dim)
+                )
+            
+            def forward(self, x):
+                return self.net(x)
+            
+            def get_action(self, state):
+                """Sample action from policy"""
+                logits = self.forward(state)
+                probs = F.softmax(logits, dim=-1)
+                dist = torch.distributions.Categorical(probs)
+                action = dist.sample()
+                log_prob = dist.log_prob(action)
+                return action.item(), log_prob
+        
+        # Create environment
+        class SimpleEnv:
+            def __init__(self):
+                self.state = 0
+                self.states = [0, 1, 2]
+                self.actions = [0, 1]
+                self.transitions = {
+                    0: {0: (1, 1), 1: (2, -1)},  # State 0
+                    1: {0: (2, 2), 1: (0, 0)},   # State 1
+                    2: {0: (0, -1), 1: (1, 1)}   # State 2
+                }
+            
+            def reset(self):
+                self.state = 0
+                return torch.tensor([self.state], dtype=torch.float32)
+            
+            def step(self, action):
+                next_state, reward = self.transitions[self.state][action]
+                self.state = next_state
+                done = (self.state == 2)  # Terminal state
+                return (torch.tensor([self.state], dtype=torch.float32), 
+                        reward, done)
+        
+        # Initialize
+        env = SimpleEnv()
+        policy = SimplePolicyNetwork(1, 32, 2)
+        optimizer = optim.Adam(policy.parameters(), lr=0.01)
+        
+        print("\nTraining loop pseudocode:")
+        print("""
+        for episode in range(num_episodes):
+            state = env.reset()
+            rewards = []
+            log_probs = []
+            
+            while not done:
+                action, log_prob = policy.get_action(state)
+                next_state, reward, done = env.step(action)
+                
+                rewards.append(reward)
+                log_probs.append(log_prob)
+                state = next_state
+            
+            # Compute returns
+            returns = compute_returns(rewards, gamma)
+            
+            # Compute loss
+            policy_loss = []
+            for log_prob, G in zip(log_probs, returns):
+                policy_loss.append(-log_prob * G)  # Negative for gradient ascent
+            
+            loss = torch.stack(policy_loss).sum()
+            
+            # Optimize
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+        """)
+        
+        return policy, env
+
+# Run theorem explanation
+pg_theorem = PolicyGradientTheorem()
+pg_theorem.derive_theorem()
+simple_policy, simple_env = pg_theorem.simple_implementation()
+```
+
+#### **9.3 REINFORCE: The Simplest Policy Gradient Algorithm**
+
+```python
+class REINFORCEAgent:
+    """REINFORCE: Monte Carlo Policy Gradient"""
+    
+    def __init__(self, state_dim, action_dim, hidden_dim=128, gamma=0.99, lr=0.001):
+        """
+        Initialize REINFORCE agent
+        
+        Args:
+            state_dim: Dimension of state space
+            action_dim: Number of possible actions
+            hidden_dim: Size of hidden layers
+            gamma: Discount factor
+            lr: Learning rate
+        """
+        self.state_dim = state_dim
+        self.action_dim = action_dim
+        self.gamma = gamma
+        
+        # Policy network
+        self.policy_net = self._build_policy_network(state_dim, hidden_dim, action_dim)
+        self.optimizer = optim.Adam(self.policy_net.parameters(), lr=lr)
+        
+        # Training history
+        self.episode_rewards = []
+        self.episode_lengths = []
+        self.losses = []
+    
+    def _build_policy_network(self, state_dim, hidden_dim, action_dim):
+        """Build policy network for discrete actions"""
+        class PolicyNetwork(nn.Module):
+            def __init__(self, state_dim, hidden_dim, action_dim):
+                super().__init__()
+                self.net = nn.Sequential(
+                    nn.Linear(state_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, action_dim)
+                )
+            
+            def forward(self, x):
+                return self.net(x)
+            
+            def get_action(self, state):
+                """Sample action and get log probability"""
+                logits = self.forward(state)
+                probs = F.softmax(logits, dim=-1)
+                dist = torch.distributions.Categorical(probs)
+                action = dist.sample()
+                log_prob = dist.log_prob(action)
+                return action.item(), log_prob, probs.detach()
+        
+        return PolicyNetwork(state_dim, hidden_dim, action_dim)
+    
+    def select_action(self, state, training=True):
+        """
+        Select action using current policy
+        
+        Args:
+            state: Current state
+            training: Whether to use stochastic policy
+        
+        Returns:
+            action: Selected action
+            log_prob: Log probability of action (if training)
+            probs: Action probabilities (for analysis)
+        """
+        state_tensor = torch.FloatTensor(state).unsqueeze(0)
+        
+        if training:
+            action, log_prob, probs = self.policy_net.get_action(state_tensor)
+            return action, log_prob, probs
+        else:
+            with torch.no_grad():
+                logits = self.policy_net(state_tensor)
+                probs = F.softmax(logits, dim=-1)
+                action = torch.argmax(probs).item()
+            return action, None, probs
+    
+    def compute_returns(self, rewards):
+        """
+        Compute discounted returns from rewards
+        
+        Args:
+            rewards: List of rewards from episode
+        
+        Returns:
+            returns: Discounted returns for each time step
+        """
+        returns = []
+        G = 0
+        for r in reversed(rewards):
+            G = r + self.gamma * G
+            returns.insert(0, G)
+        return returns
+    
+    def update_policy(self, log_probs, returns):
+        """
+        Update policy using REINFORCE
+        
+        Args:
+            log_probs: List of log probabilities from episode
+            returns: List of returns from episode
+        
+        Returns:
+            loss: Computed loss value
+        """
+        # Convert to tensors
+        log_probs = torch.stack(log_probs)
+        returns = torch.FloatTensor(returns)
+        
+        # Normalize returns (reduces variance)
+        returns = (returns - returns.mean()) / (returns.std() + 1e-8)
+        
+        # Compute loss: -Σ log_prob * G
+        policy_loss = []
+        for log_prob, G in zip(log_probs, returns):
+            policy_loss.append(-log_prob * G)
+        
+        loss = torch.stack(policy_loss).sum()
+        
+        # Optimize
+        self.optimizer.zero_grad()
+        loss.backward()
+        self.optimizer.step()
+        
+        return loss.item()
+    
+    def train_episode(self, env, max_steps=1000, render=False):
+        """
+        Train for one episode
+        
+        Returns:
+            episode_reward: Total reward for episode
+            episode_length: Length of episode
+            loss: Loss value if training happened
+        """
+        state = env.reset()
+        done = False
+        episode_reward = 0
+        episode_length = 0
+        
+        # Store episode data
+        rewards = []
+        log_probs = []
+        
+        while not done and episode_length < max_steps:
+            if render:
+                env.render()
+            
+            # Select action
+            action, log_prob, _ = self.select_action(state, training=True)
+            
+            # Take action
+            next_state, reward, done = env.step(action)
+            
+            # Store data
+            rewards.append(reward)
+            log_probs.append(log_prob)
+            
+            # Update
+            episode_reward += reward
+            episode_length += 1
+            state = next_state
+        
+        # Compute returns and update policy
+        returns = self.compute_returns(rewards)
+        loss = self.update_policy(log_probs, returns)
+        
+        # Store history
+        self.episode_rewards.append(episode_reward)
+        self.episode_lengths.append(episode_length)
+        self.losses.append(loss)
+        
+        return episode_reward, episode_length, loss
+    
+    def evaluate(self, env, num_episodes=10, render=False):
+        """
+        Evaluate agent performance
+        
+        Returns:
+            mean_reward: Average reward
+            std_reward: Standard deviation
+            all_rewards: List of all rewards
+        """
+        rewards = []
+        
+        for episode in range(num_episodes):
+            state = env.reset()
+            done = False
+            episode_reward = 0
+            
+            if render:
+                print(f"\nEvaluation Episode {episode + 1}:")
+                env.render()
+            
+            while not done:
+                action, _, probs = self.select_action(state, training=False)
+                state, reward, done = env.step(action)
+                episode_reward += reward
+                
+                if render:
+                    env.render()
+                    print(f"Action: {action}, Reward: {reward}, Total: {episode_reward}")
+            
+            rewards.append(episode_reward)
+        
+        mean_reward = np.mean(rewards)
+        std_reward = np.std(rewards)
+        
+        return mean_reward, std_reward, rewards
+    
+    def visualize_training(self):
+        """Visualize training progress"""
+        if not self.episode_rewards:
+            print("No training data to visualize")
+            return
+        
+        fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+        
+        # Plot 1: Learning curve
+        ax = axes[0, 0]
+        window = min(50, len(self.episode_rewards) // 10)
+        if window > 1:
+            smoothed_rewards = np.convolve(self.episode_rewards, 
+                                          np.ones(window)/window, 
+                                          mode='valid')
+            ax.plot(smoothed_rewards)
+            ax.set_xlabel('Episode')
+            ax.set_ylabel(f'Average Reward ({window}-episode window)')
+            ax.set_title('Learning Curve')
+            ax.grid(True, alpha=0.3)
+            
+            # Mark best performance
+            best_idx = np.argmax(smoothed_rewards)
+            ax.axvline(x=best_idx, color='green', linestyle='--', alpha=0.5,
+                      label=f'Best: {smoothed_rewards[best_idx]:.2f}')
+            ax.legend()
+        
+        # Plot 2: Episode lengths
+        ax = axes[0, 1]
+        if window > 1:
+            smoothed_lengths = np.convolve(self.episode_lengths,
+                                          np.ones(window)/window,
+                                          mode='valid')
+            ax.plot(smoothed_lengths)
+            ax.set_xlabel('Episode')
+            ax.set_ylabel(f'Average Length ({window}-episode window)')
+            ax.set_title('Episode Lengths')
+            ax.grid(True, alpha=0.3)
+        
+        # Plot 3: Loss over time
+        ax = axes[0, 2]
+        if self.losses:
+            loss_window = max(1, len(self.losses) // 50)
+            if loss_window > 1:
+                smoothed_losses = np.convolve(self.losses,
+                                             np.ones(loss_window)/loss_window,
+                                             mode='valid')
+                ax.plot(smoothed_losses)
+                ax.set_xlabel('Episode')
+                ax.set_ylabel(f'Smoothed Loss (window={loss_window})')
+                ax.set_title('Training Loss')
+                ax.set_yscale('log')
+                ax.grid(True, alpha=0.3)
+        
+        # Plot 4: Reward distribution
+        ax = axes[1, 0]
+        if len(self.episode_rewards) > 10:
+            ax.hist(self.episode_rewards[-100:], bins=20, alpha=0.7, edgecolor='black')
+            ax.set_xlabel('Episode Reward')
+            ax.set_ylabel('Frequency')
+            ax.set_title('Recent Reward Distribution')
+            ax.grid(True, alpha=0.3)
+        
+        # Plot 5: Policy visualization (if we have a simple env)
+        ax = axes[1, 1]
+        # This would be environment-specific
+        ax.text(0.5, 0.5, 'Policy visualization\n(Environment specific)',
+                ha='center', va='center', transform=ax.transAxes, fontsize=12)
+        ax.set_title('Learned Policy')
+        ax.axis('off')
+        
+        # Plot 6: Gradient flow analysis
+        ax = axes[1, 2]
+        if self.losses:
+            # Compute gradient magnitudes (simplified)
+            grad_norms = []
+            for i in range(0, len(self.losses), 10):
+                if i < len(self.losses):
+                    # Simplified: loss change as proxy for gradient
+                    if i > 0:
+                        grad_norms.append(abs(self.losses[i] - self.losses[i-1]))
+            
+            if grad_norms:
+                ax.plot(grad_norms)
+                ax.set_xlabel('Training Step (every 10th)')
+                ax.set_ylabel('Approximate Gradient Norm')
+                ax.set_title('Gradient Magnitude Over Time')
+                ax.set_yscale('log')
+                ax.grid(True, alpha=0.3)
+        
+        plt.tight_layout()
+        plt.show()
+
+def reinforce_demo():
+    """Demonstrate REINFORCE algorithm"""
+    print("="*70)
+    print("REINFORCE DEMONSTRATION")
+    print("="*70)
+    
+    # Create a simple environment
+    class SimpleREnv:
+        """Simple environment for REINFORCE demo"""
+        
+        def __init__(self, n_states=5):
+            self.n_states = n_states
+            self.goal = n_states - 1
+            self.state = 0
+            
+            # Actions: 0=left, 1=right
+            self.actions = [0, 1]
+            self.action_space = type('ActionSpace', (), {'n': 2})()
+            
+        def reset(self):
+            self.state = 0
+            return self._get_state()
+        
+        def step(self, action):
+            if action == 0:  # left
+                self.state = max(0, self.state - 1)
+            else:  # right
+                self.state = min(self.n_states - 1, self.state + 1)
+            
+            # Rewards
+            if self.state == self.goal:
+                reward = 10.0
+                done = True
+            else:
+                reward = -0.1  # Small penalty for each step
+                done = False
+            
+            return self._get_state(), reward, done
+        
+        def _get_state(self):
+            """One-hot encoded state"""
+            state = np.zeros(self.n_states)
+            state[self.state] = 1
+            return state
+        
+        def render(self):
+            """Simple visualization"""
+            line = ['_'] * self.n_states
+            line[self.state] = 'A'
+            line[self.goal] = 'G'
+            print('[' + ' '.join(line) + ']')
+    
+    print("\n1. ENVIRONMENT SETUP:")
+    print("   Simple chain environment:")
+    print("   States: 0-4, Goal: state 4")
+    print("   Actions: 0=left, 1=right")
+    print("   Reward: +10 at goal, -0.1 per step")
+    
+    env = SimpleREnv(n_states=5)
+    
+    print("\n2. AGENT INITIALIZATION:")
+    print("   Using REINFORCE (Monte Carlo Policy Gradient)")
+    print("   Policy network: 5 → 64 → 64 → 2")
+    print("   Learning rate: 0.01, Gamma: 0.99")
+    
+    agent = REINFORCEAgent(
+        state_dim=5,  # One-hot encoded states
+        action_dim=2,
+        hidden_dim=64,
+        gamma=0.99,
+        lr=0.01
+    )
+    
+    print("\n3. TRAINING AGENT...")
+    print("   (Training for 500 episodes)")
+    
+    num_episodes = 500
+    print_every = 50
+    
+    for episode in range(num_episodes):
+        episode_reward, episode_length, loss = agent.train_episode(env, max_steps=100)
+        
+        if (episode + 1) % print_every == 0:
+            avg_reward = np.mean(agent.episode_rewards[-print_every:])
+            avg_length = np.mean(agent.episode_lengths[-print_every:])
+            
+            print(f"   Episode {episode + 1:4d} | "
+                  f"Avg Reward: {avg_reward:6.2f} | "
+                  f"Avg Length: {avg_length:5.1f} | "
+                  f"Loss: {loss:8.4f}")
+    
+    print("\n4. VISUALIZING RESULTS...")
+    agent.visualize_training()
+    
+    print("\n5. EVALUATING LEARNED POLICY...")
+    mean_reward, std_reward, eval_rewards = agent.evaluate(env, num_episodes=20)
+    
+    print(f"\n   Evaluation over 20 episodes:")
+    print(f"   Average reward: {mean_reward:.2f} ± {std_reward:.2f}")
+    print(f"   Best episode: {np.max(eval_rewards):.2f}")
+    print(f"   Worst episode: {np.min(eval_rewards):.2f}")
+    
+    # Success rate (reached goal)
+    success_rate = sum(1 for r in eval_rewards if r > 0) / len(eval_rewards)
+    print(f"   Success rate: {success_rate:.1%}")
+    
+    print("\n6. ANALYZING LEARNED POLICY...")
+    
+    # Visualize policy for all states
+    print("\n   Learned action probabilities:")
+    states = [np.zeros(5) for _ in range(5)]
+    for i in range(5):
+        states[i][i] = 1
+    
+    with torch.no_grad():
+        for i, state in enumerate(states):
+            state_tensor = torch.FloatTensor(state).unsqueeze(0)
+            logits = agent.policy_net.policy_net(state_tensor)
+            probs = F.softmax(logits, dim=-1).numpy().flatten()
+            
+            arrow = '←' if probs[0] > probs[1] else '→'
+            print(f"   State {i}: P(left)={probs[0]:.3f}, P(right)={probs[1]:.3f} {arrow}")
+    
+    print("\n7. DEMONSTRATION EPISODE...")
+    print("\n   Running one episode with learned policy:")
+    
+    state = env.reset()
+    done = False
+    total_reward = 0
+    steps = 0
+    
+    print("   Initial state:")
+    env.render()
+    
+    while not done and steps < 20:
+        action, _, probs = agent.select_action(state, training=False)
+        state, reward, done = env.step(action)
+        
+        total_reward += reward
+        steps += 1
+        
+        print(f"   Step {steps}: Action={'left' if action == 0 else 'right'}, "
+              f"Reward={reward:.1f}, Total={total_reward:.1f}")
+        env.render()
+    
+    print(f"\n   Episode finished: Total reward={total_reward:.1f}, Steps={steps}")
+    
+    print("\n8. KEY INSIGHTS FROM REINFORCE:")
+    
+    print("\n   Strengths:")
+    print("   1. Simple to implement")
+    print("   2. Direct policy optimization")
+    print("   3. Handles stochastic policies naturally")
+    
+    print("\n   Weaknesses:")
+    print("   1. High variance (Monte Carlo)")
+    print("   2. Sample inefficient")
+    print("   3. Can be unstable")
+    
+    print("\n   Improvements (next sections):")
+    print("   1. Baseline subtraction (reduce variance)")
+    print("   2. Actor-Critic methods")
+    print("   3. Trust Region methods")
+    
+    return agent, env
+
+# Run REINFORCE demo
+reinforce_agent, reinforce_env = reinforce_demo()
+```
+
+#### **9.4 Actor-Critic Methods: Combining Value and Policy**
+
+```python
+class ActorCriticAgent:
+    """Actor-Critic method combining policy and value learning"""
+    
+    def __init__(self, state_dim, action_dim, hidden_dim=128, 
+                 gamma=0.99, lr_actor=0.001, lr_critic=0.001):
+        """
+        Initialize Actor-Critic agent
+        
+        Args:
+            state_dim: Dimension of state space
+            action_dim: Number of possible actions
+            hidden_dim: Size of hidden layers
+            gamma: Discount factor
+            lr_actor: Learning rate for actor
+            lr_critic: Learning rate for critic
+        """
+        self.state_dim = state_dim
+        self.action_dim = action_dim
+        self.gamma = gamma
+        
+        # Build networks
+        self.actor = self._build_actor_network(state_dim, hidden_dim, action_dim)
+        self.critic = self._build_critic_network(state_dim, hidden_dim)
+        
+        # Optimizers
+        self.actor_optimizer = optim.Adam(self.actor.parameters(), lr=lr_actor)
+        self.critic_optimizer = optim.Adam(self.critic.parameters(), lr=lr_critic)
+        
+        # Training history
+        self.episode_rewards = []
+        self.episode_lengths = []
+        self.actor_losses = []
+        self.critic_losses = []
+    
+    def _build_actor_network(self, state_dim, hidden_dim, action_dim):
+        """Build actor (policy) network"""
+        class ActorNetwork(nn.Module):
+            def __init__(self, state_dim, hidden_dim, action_dim):
+                super().__init__()
+                self.net = nn.Sequential(
+                    nn.Linear(state_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, action_dim)
+                )
+            
+            def forward(self, x):
+                return self.net(x)
+            
+            def get_action(self, state):
+                """Sample action and get log probability"""
+                logits = self.forward(state)
+                probs = F.softmax(logits, dim=-1)
+                dist = torch.distributions.Categorical(probs)
+                action = dist.sample()
+                log_prob = dist.log_prob(action)
+                return action.item(), log_prob, probs.detach()
+        
+        return ActorNetwork(state_dim, hidden_dim, action_dim)
+    
+    def _build_critic_network(self, state_dim, hidden_dim):
+        """Build critic (value) network"""
+        class CriticNetwork(nn.Module):
+            def __init__(self, state_dim, hidden_dim):
+                super().__init__()
+                self.net = nn.Sequential(
+                    nn.Linear(state_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, 1)
+                )
+            
+            def forward(self, x):
+                return self.net(x)
+        
+        return CriticNetwork(state_dim, hidden_dim)
+    
+    def select_action(self, state, training=True):
+        """
+        Select action using actor network
+        
+        Returns:
+            action: Selected action
+            log_prob: Log probability (if training)
+            value: State value (if training)
+            probs: Action probabilities
+        """
+        state_tensor = torch.FloatTensor(state).unsqueeze(0)
+        
+        if training:
+            action, log_prob, probs = self.actor.get_action(state_tensor)
+            value = self.critic(state_tensor)
+            return action, log_prob, value, probs
+        else:
+            with torch.no_grad():
+                logits = self.actor(state_tensor)
+                probs = F.softmax(logits, dim=-1)
+                action = torch.argmax(probs).item()
+                value = self.critic(state_tensor)
+            return action, None, value, probs
+    
+    def compute_advantages(self, rewards, values, next_values, dones):
+        """
+        Compute advantages using TD error
+        
+        Args:
+            rewards: List of rewards
+            values: List of value estimates
+            next_values: List of next state values
+            dones: List of done flags
+        
+        Returns:
+            advantages: Computed advantages
+            returns: Estimated returns
+        """
+        advantages = []
+        returns = []
+        
+        # Compute TD errors
+        for t in range(len(rewards)):
+            if dones[t]:
+                # Terminal state
+                td_target = rewards[t]
+            else:
+                td_target = rewards[t] + self.gamma * next_values[t]
+            
+            td_error = td_target - values[t]
+            advantages.append(td_error)
+            
+            # Also compute returns for critic training
+            G = 0
+            for k in range(t, len(rewards)):
+                G += (self.gamma ** (k - t)) * rewards[k]
+            returns.append(G)
+        
+        return advantages, returns
+    
+    def update(self, log_probs, values, advantages, returns):
+        """
+        Update actor and critic networks
+        
+        Returns:
+            actor_loss: Actor loss value
+            critic_loss: Critic loss value
+        """
+        # Convert to tensors
+        log_probs = torch.stack(log_probs)
+        values = torch.cat(values).squeeze()
+        advantages = torch.FloatTensor(advantages)
+        returns = torch.FloatTensor(returns)
+        
+        # Normalize advantages (reduces variance)
+        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+        
+        # Actor loss: -Σ log_prob * advantage
+        actor_loss = -(log_probs * advantages).sum()
+        
+        # Critic loss: MSE between predicted values and returns
+        critic_loss = F.mse_loss(values, returns)
+        
+        # Update actor
+        self.actor_optimizer.zero_grad()
+        actor_loss.backward(retain_graph=True)
+        torch.nn.utils.clip_grad_norm_(self.actor.parameters(), 0.5)
+        self.actor_optimizer.step()
+        
+        # Update critic
+        self.critic_optimizer.zero_grad()
+        critic_loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.critic.parameters(), 0.5)
+        self.critic_optimizer.step()
+        
+        return actor_loss.item(), critic_loss.item()
+    
+    def train_episode(self, env, max_steps=1000, render=False):
+        """
+        Train for one episode
+        
+        Returns:
+            episode_reward: Total reward
+            episode_length: Episode length
+            actor_loss: Actor loss
+            critic_loss: Critic loss
+        """
+        state = env.reset()
+        done = False
+        episode_reward = 0
+        episode_length = 0
+        
+        # Store episode data
+        rewards = []
+        log_probs = []
+        values = []
+        next_values = []
+        dones = []
+        
+        while not done and episode_length < max_steps:
+            if render:
+                env.render()
+            
+            # Select action
+            action, log_prob, value, _ = self.select_action(state, training=True)
+            
+            # Take action
+            next_state, reward, done = env.step(action)
+            
+            # Get value of next state
+            next_state_tensor = torch.FloatTensor(next_state).unsqueeze(0)
+            with torch.no_grad():
+                next_value = self.critic(next_state_tensor)
+            
+            # Store data
+            rewards.append(reward)
+            log_probs.append(log_prob)
+            values.append(value)
+            next_values.append(next_value)
+            dones.append(done)
+            
+            # Update
+            episode_reward += reward
+            episode_length += 1
+            state = next_state
+        
+        # Compute advantages and update
+        advantages, returns = self.compute_advantages(rewards, 
+                                                     [v.item() for v in values],
+                                                     [v.item() for v in next_values],
+                                                     dones)
+        
+        actor_loss, critic_loss = self.update(log_probs, values, advantages, returns)
+        
+        # Store history
+        self.episode_rewards.append(episode_reward)
+        self.episode_lengths.append(episode_length)
+        self.actor_losses.append(actor_loss)
+        self.critic_losses.append(critic_loss)
+        
+        return episode_reward, episode_length, actor_loss, critic_loss
+    
+    def visualize_training(self):
+        """Visualize training progress"""
+        if not self.episode_rewards:
+            print("No training data to visualize")
+            return
+        
+        fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+        
+        # Plot 1: Learning curve
+        ax = axes[0, 0]
+        window = min(50, len(self.episode_rewards) // 10)
+        if window > 1:
+            smoothed_rewards = np.convolve(self.episode_rewards, 
+                                          np.ones(window)/window, 
+                                          mode='valid')
+            ax.plot(smoothed_rewards)
+            ax.set_xlabel('Episode')
+            ax.set_ylabel(f'Average Reward ({window}-episode window)')
+            ax.set_title('Learning Curve')
+            ax.grid(True, alpha=0.3)
+        
+        # Plot 2: Loss curves
+        ax = axes[0, 1]
+        if self.actor_losses and self.critic_losses:
+            loss_window = max(1, len(self.actor_losses) // 50)
+            if loss_window > 1:
+                smoothed_actor = np.convolve(self.actor_losses,
+                                           np.ones(loss_window)/loss_window,
+                                           mode='valid')
+                smoothed_critic = np.convolve(self.critic_losses,
+                                            np.ones(loss_window)/loss_window,
+                                            mode='valid')
+                
+                ax.plot(smoothed_actor, label='Actor Loss', alpha=0.7)
+                ax.plot(smoothed_critic, label='Critic Loss', alpha=0.7)
+                ax.set_xlabel('Episode')
+                ax.set_ylabel(f'Smoothed Loss (window={loss_window})')
+                ax.set_title('Actor and Critic Losses')
+                ax.set_yscale('log')
+                ax.legend()
+                ax.grid(True, alpha=0.3)
+        
+        # Plot 3: Value function learning
+        ax = axes[0, 2]
+        # This would require tracking value estimates
+        ax.text(0.5, 0.5, 'Value function analysis\nwould go here',
+                ha='center', va='center', transform=ax.transAxes, fontsize=12)
+        ax.set_title('Critic Learning')
+        ax.axis('off')
+        
+        # Plot 4: Advantage distribution
+        ax = axes[1, 0]
+        # Simplified advantage visualization
+        if hasattr(self, 'advantages_history'):
+            if len(self.advantages_history) > 10:
+                recent_advantages = np.concatenate(self.advantages_history[-10:])
+                ax.hist(recent_advantages, bins=30, alpha=0.7, edgecolor='black')
+                ax.set_xlabel('Advantage')
+                ax.set_ylabel('Frequency')
+                ax.set_title('Recent Advantage Distribution')
+                ax.grid(True, alpha=0.3)
+        
+        # Plot 5: Policy entropy (exploration)
+        ax = axes[1, 1]
+        if hasattr(self, 'entropy_history'):
+            if len(self.entropy_history) > window:
+                smoothed_entropy = np.convolve(self.entropy_history,
+                                             np.ones(window)/window,
+                                             mode='valid')
+                ax.plot(smoothed_entropy)
+                ax.set_xlabel('Episode')
+                ax.set_ylabel(f'Policy Entropy ({window}-episode window)')
+                ax.set_title('Exploration Over Time')
+                ax.grid(True, alpha=0.3)
+        
+        # Plot 6: Gradient analysis
+        ax = axes[1, 2]
+        if self.actor_losses:
+            # Compute approximate gradient norms
+            grad_changes = []
+            for i in range(1, len(self.actor_losses), 10):
+                if i < len(self.actor_losses):
+                    grad_changes.append(abs(self.actor_losses[i] - self.actor_losses[i-1]))
+            
+            if grad_changes:
+                ax.plot(grad_changes)
+                ax.set_xlabel('Training Step (every 10th)')
+                ax.set_ylabel('Loss Change Magnitude')
+                ax.set_title('Training Stability')
+                ax.set_yscale('log')
+                ax.grid(True, alpha=0.3)
+        
+        plt.tight_layout()
+        plt.show()
+
+def actor_critic_demo():
+    """Demonstrate Actor-Critic algorithm"""
+    print("="*70)
+    print("ACTOR-CRITIC DEMONSTRATION")
+    print("="*70)
+    
+    # Create environment
+    class ACEnvironment:
+        """Environment for Actor-Critic demo"""
+        
+        def __init__(self, n_states=7):
+            self.n_states = n_states
+            self.goal = n_states - 1
+            self.state = 0
+            
+            # Actions: 0=left, 1=right
+            self.actions = [0, 1]
+            self.action_space = type('ActionSpace', (), {'n': 2})()
+            
+            # Create a more interesting reward structure
+            self.reward_map = {
+                0: -0.1,  # Starting point
+                1: -0.5,  # Pit
+                2: 1.0,   # Bonus
+                3: -0.2,  # Neutral
+                4: -0.8,  # Big pit
+                5: 2.0,   # Big bonus
+                6: 10.0   # Goal
+            }
+        
+        def reset(self):
+            self.state = 0
+            return self._get_state()
+        
+        def step(self, action):
+            if action == 0:  # left
+                self.state = max(0, self.state - 1)
+            else:  # right
+                self.state = min(self.n_states - 1, self.state + 1)
+            
+            # Get reward
+            reward = self.reward_map[self.state]
+            
+            # Check if done
+            done = (self.state == self.goal)
+            
+            return self._get_state(), reward, done
+        
+        def _get_state(self):
+            """One-hot encoded state"""
+            state = np.zeros(self.n_states)
+            state[self.state] = 1
+            return state
+        
+        def render(self):
+            """Visualization"""
+            line = ['_'] * self.n_states
+            symbols = {0: 'S', 1: 'P', 2: 'B', 3: '_', 4: 'X', 5: '$', 6: 'G'}
+            for i in range(self.n_states):
+                line[i] = symbols.get(i, '_')
+            
+            # Add agent
+            if 0 <= self.state < self.n_states:
+                line[self.state] = 'A'
+            
+            print('[' + ' '.join(line) + ']')
+            print(f"State: {self.state}, Reward: {self.reward_map.get(self.state, 0):.1f}")
+    
+    print("\n1. ENVIRONMENT SETUP:")
+    print("   Complex chain environment:")
+    print("   S=Start, P=Pit, B=Bonus, X=Big pit, $=Big bonus, G=Goal")
+    print("   Rewards: P=-0.5, B=+1.0, X=-0.8, $=+2.0, G=+10.0")
+    
+    env = ACEnvironment(n_states=7)
+    
+    print("\n2. AGENT INITIALIZATION:")
+    print("   Using Actor-Critic method")
+    print("   Actor network: 7 → 64 → 64 → 2")
+    print("   Critic network: 7 → 64 → 64 → 1")
+    print("   Learning rates: Actor=0.001, Critic=0.001")
+    
+    agent = ActorCriticAgent(
+        state_dim=7,
+        action_dim=2,
+        hidden_dim=64,
+        gamma=0.99,
+        lr_actor=0.001,
+        lr_critic=0.001
+    )
+    
+    print("\n3. TRAINING AGENT...")
+    print("   (Training for 1000 episodes)")
+    
+    num_episodes = 1000
+    print_every = 100
+    
+    for episode in range(num_episodes):
+        episode_reward, episode_length, actor_loss, critic_loss = agent.train_episode(
+            env, max_steps=100
+        )
+        
+        if (episode + 1) % print_every == 0:
+            avg_reward = np.mean(agent.episode_rewards[-print_every:])
+            avg_length = np.mean(agent.episode_lengths[-print_every:])
+            
+            print(f"   Episode {episode + 1:4d} | "
+                  f"Avg Reward: {avg_reward:6.2f} | "
+                  f"Avg Length: {avg_length:5.1f} | "
+                  f"Actor Loss: {actor_loss:8.4f} | "
+                  f"Critic Loss: {critic_loss:8.4f}")
+    
+    print("\n4. VISUALIZING RESULTS...")
+    agent.visualize_training()
+    
+    print("\n5. EVALUATING LEARNED POLICY...")
+    # Simple evaluation
+    test_episodes = 20
+    test_rewards = []
+    
+    for _ in range(test_episodes):
+        state = env.reset()
+        done = False
+        episode_reward = 0
+        
+        while not done:
+            action, _, value, _ = agent.select_action(state, training=False)
+            state, reward, done = env.step(action)
+            episode_reward += reward
+        
+        test_rewards.append(episode_reward)
+    
+    mean_reward = np.mean(test_rewards)
+    std_reward = np.std(test_rewards)
+    
+    print(f"\n   Evaluation over {test_episodes} episodes:")
+    print(f"   Average reward: {mean_reward:.2f} ± {std_reward:.2f}")
+    print(f"   Best episode: {np.max(test_rewards):.2f}")
+    print(f"   Worst episode: {np.min(test_rewards):.2f}")
+    
+    print("\n6. ANALYZING LEARNED VALUE FUNCTION...")
+    
+    # Visualize learned values
+    states = [np.zeros(7) for _ in range(7)]
+    for i in range(7):
+        states[i][i] = 1
+    
+    with torch.no_grad():
+        print("\n   State values (learned by critic):")
+        for i, state in enumerate(states):
+            state_tensor = torch.FloatTensor(state).unsqueeze(0)
+            value = agent.critic(state_tensor).item()
+            print(f"   State {i}: V(s) = {value:.3f}")
+    
+    print("\n7. ANALYZING LEARNED POLICY...")
+    
+    print("\n   Action probabilities and policy:")
+    with torch.no_grad():
+        for i, state in enumerate(states):
+            state_tensor = torch.FloatTensor(state).unsqueeze(0)
+            logits = agent.actor(state_tensor)
+            probs = F.softmax(logits, dim=-1).numpy().flatten()
+            
+            # Determine optimal action
+            if probs[0] > probs[1]:
+                action = "left"
+                confidence = probs[0]
+            else:
+                action = "right"
+                confidence = probs[1]
+            
+            symbol = {0: 'S', 1: 'P', 2: 'B', 3: '_', 4: 'X', 5: '$', 6: 'G'}[i]
+            print(f"   {symbol} (State {i}): P(left)={probs[0]:.3f}, "
+                  f"P(right)={probs[1]:.3f} → {action} ({confidence:.1%} confident)")
+    
+    print("\n8. DEMONSTRATION EPISODE...")
+    print("\n   Running one episode with learned policy:")
+    
+    state = env.reset()
+    done = False
+    total_reward = 0
+    steps = 0
+    
+    print("\n   Initial state:")
+    env.render()
+    
+    while not done and steps < 15:
+        action, _, value, probs = agent.select_action(state, training=False)
+        state, reward, done = env.step(action)
+        
+        total_reward += reward
+        steps += 1
+        
+        print(f"\n   Step {steps}:")
+        print(f"   Action: {'left' if action == 0 else 'right'}")
+        print(f"   P(left)={probs[0][0].item():.3f}, P(right)={probs[0][1].item():.3f}")
+        print(f"   Value estimate: {value.item():.3f}")
+        print(f"   Reward: {reward:.1f}, Total: {total_reward:.1f}")
+        env.render()
+    
+    print(f"\n   Episode finished: Total reward={total_reward:.1f}, Steps={steps}")
+    
+    print("\n9. COMPARISON WITH REINFORCE:")
+    
+    print("\n   Actor-Critic advantages:")
+    print("   1. Lower variance (uses value function as baseline)")
+    print("   2. Online updates (no need to wait for episode end)")
+    print("   3. More stable learning")
+    
+    print("\n   Implementation details:")
+    print("   1. Actor updates policy using advantages")
+    print("   2. Critic learns value function")
+    print("   3. Advantage = TD error = r + γV(s') - V(s)")
+    
+    return agent, env
+
+# Run Actor-Critic demo
+ac_agent, ac_env = actor_critic_demo()
+```
+
+#### **9.5 Advantages and Generalized Advantage Estimation (GAE)**
+
+```python
+class AdvantageEstimation:
+    """Advanced advantage estimation methods"""
+    
+    def __init__(self):
+        self.explain_advantages()
+    
+    def explain_advantages(self):
+        """Explain different advantage estimation methods"""
+        print("="*70)
+        print("ADVANTAGE ESTIMATION METHODS")
+        print("="*70)
+        
+        print("\nTHE PROBLEM WITH MONTE CARLO:")
+        print("REINFORCE uses: ∇_θ J(θ) = E[Σ_t ∇_θ log π_θ(a_t|s_t) G_t]")
+        print("Where G_t = Σ_{k=t}^T γ^{k-t} r_k")
+        print("Problem: High variance (full Monte Carlo returns)")
+        
+        print("\n" + "-"*70)
+        print("SOLUTION: USE BASELINES")
+        print("-"*70)
+        
+        print("\nWith baseline b(s_t):")
+        print("∇_θ J(θ) = E[Σ_t ∇_θ log π_θ(a_t|s_t) (G_t - b(s_t))]")
+        
+        print("\nGood baseline choices:")
+        print("1. State value V(s_t) ← What Actor-Critic uses!")
+        print("2. Average return")
+        print("3. Learned baseline network")
+        
+        print("\n" + "-"*70)
+        print("TD ADVANTAGE (ACTOR-CRITIC):")
+        print("-"*70)
+        
+        print("\nTD(0) Advantage:")
+        print("A(s_t, a_t) = r_t + γV(s_{t+1}) - V(s_t)")
+        print("Pros: Low variance")
+        print("Cons: High bias (1-step)")
+        
+        print("\n" + "-"*70)
+        print("N-STEP ADVANTAGE:")
+        print("-"*70)
+        
+        print("\nN-step Advantage:")
+        print("A^n(s_t, a_t) = Σ_{k=0}^{n-1} γ^k r_{t+k} + γ^n V(s_{t+n}) - V(s_t)")
+        print("Tradeoff: Between TD (bias) and MC (variance)")
+    
+    def generalized_advantage_estimation(self, rewards, values, next_values, 
+                                        dones, gamma=0.99, lambda_param=0.95):
+        """
+        Generalized Advantage Estimation (GAE)
+        
+        Args:
+            rewards: List of rewards
+            values: List of value estimates V(s_t)
+            next_values: List of next values V(s_{t+1})
+            dones: List of done flags
+            gamma: Discount factor
+            lambda_param: GAE parameter (0=TD, 1=MC)
+        
+        Returns:
+            advantages: GAE advantages
+            returns: Estimated returns
+        """
+        advantages = []
+        returns = []
+        
+        # Compute TD errors
+        td_errors = []
+        for t in range(len(rewards)):
+            if dones[t]:
+                td_target = rewards[t]
+            else:
+                td_target = rewards[t] + gamma * next_values[t]
+            td_error = td_target - values[t]
+            td_errors.append(td_error)
+        
+        # Compute GAE advantages
+        advantage = 0
+        for t in reversed(range(len(rewards))):
+            if dones[t]:
+                advantage = 0
+            advantage = td_errors[t] + gamma * lambda_param * advantage
+            advantages.insert(0, advantage)
+        
+        # Compute returns for critic training
+        for t in range(len(rewards)):
+            G = 0
+            for k in range(t, len(rewards)):
+                G += (gamma ** (k - t)) * rewards[k]
+            returns.append(G)
+        
+        return advantages, returns
+    
+    def compare_advantage_methods(self):
+        """Compare different advantage estimation methods"""
+        print("\n" + "="*70)
+        print("COMPARING ADVANTAGE ESTIMATION METHODS")
+        print("="*70)
+        
+        # Generate sample trajectory
+        np.random.seed(42)
+        T = 20  # Episode length
+        rewards = np.random.normal(0, 1, T)
+        values = np.cumsum(np.random.normal(0, 0.1, T))  # Simulated value estimates
+        next_values = np.concatenate([values[1:], [0]])  # Next state values
+        dones = [False] * (T-1) + [True]  # Last state is terminal
+        
+        gamma = 0.9
+        lambda_param = 0.95
+        
+        # Compute different advantages
+        # Monte Carlo advantages
+        mc_advantages = []
+        for t in range(T):
+            G = 0
+            for k in range(t, T):
+                G += (gamma ** (k - t)) * rewards[k]
+            mc_advantages.append(G - values[t])
+        
+        # TD(0) advantages
+        td_advantages = []
+        for t in range(T):
+            if dones[t]:
+                td_target = rewards[t]
+            else:
+                td_target = rewards[t] + gamma * next_values[t]
+            td_advantages.append(td_target - values[t])
+        
+        # GAE advantages
+        gae_advantages, _ = self.generalized_advantage_estimation(
+            rewards, values, next_values, dones, gamma, lambda_param
+        )
+        
+        # Plot comparison
+        fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+        
+        # Plot 1: Advantages over time
+        ax = axes[0, 0]
+        time = range(T)
+        ax.plot(time, mc_advantages, 'b-', label='Monte Carlo', linewidth=2, alpha=0.7)
+        ax.plot(time, td_advantages, 'r-', label='TD(0)', linewidth=2, alpha=0.7)
+        ax.plot(time, gae_advantages, 'g-', label=f'GAE(λ={lambda_param})', linewidth=2, alpha=0.7)
+        ax.set_xlabel('Time step t')
+        ax.set_ylabel('Advantage A(s_t, a_t)')
+        ax.set_title('Advantage Estimates Comparison')
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+        
+        # Plot 2: Variance comparison
+        ax = axes[0, 1]
+        methods = ['Monte Carlo', 'TD(0)', 'GAE']
+        variances = [np.var(mc_advantages), np.var(td_advantages), np.var(gae_advantages)]
+        
+        bars = ax.bar(methods, variances, color=['blue', 'red', 'green'], alpha=0.7)
+        ax.set_ylabel('Variance of Advantages')
+        ax.set_title('Variance Comparison')
+        ax.set_yscale('log')
+        
+        # Add value labels
+        for bar, var in zip(bars, variances):
+            ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() * 1.1,
+                    f'{var:.3f}', ha='center', va='bottom')
+        
+        # Plot 3: Bias-Variance tradeoff
+        ax = axes[1, 0]
+        
+        # Simulate different lambda values
+        lambda_values = np.linspace(0, 1, 11)
+        variances = []
+        
+        for lam in lambda_values:
+            advantages, _ = self.generalized_advantage_estimation(
+                rewards, values, next_values, dones, gamma, lam
+            )
+            variances.append(np.var(advantages))
+        
+        ax.plot(lambda_values, variances, 'b-o', linewidth=2, markersize=6)
+        ax.set_xlabel('λ parameter')
+        ax.set_ylabel('Variance of Advantages')
+        ax.set_title('Bias-Variance Tradeoff (λ=0:TD, λ=1:MC)')
+        ax.grid(True, alpha=0.3)
+        
+        # Mark special points
+        ax.scatter([0, 1], [variances[0], variances[-1]], 
+                  color=['red', 'green'], s=100, zorder=5)
+        ax.text(0.05, variances[0], 'TD(0)\n(low variance,\nhigh bias)', 
+               ha='left', va='bottom')
+        ax.text(0.95, variances[-1], 'Monte Carlo\n(high variance,\nlow bias)', 
+               ha='right', va='top')
+        
+        # Plot 4: Mathematical formulas
+        ax = axes[1, 1]
+        ax.axis('off')
+        
+        formulas = [
+            "Monte Carlo Advantage:",
+            "A^{MC}(s_t) = G_t - V(s_t)",
+            "",
+            "TD(0) Advantage:",
+            "A^{TD}(s_t) = r_t + γV(s_{t+1}) - V(s_t)",
+            "",
+            "N-step Advantage:",
+            "A^{n}(s_t) = Σ_{k=0}^{n-1} γ^k r_{t+k}",
+            "    + γ^n V(s_{t+n}) - V(s_t)",
+            "",
+            "GAE Advantage:",
+            "A^{GAE}(s_t) = Σ_{l=0}^{∞} (γλ)^l δ_{t+l}",
+            "where δ_t = r_t + γV(s_{t+1}) - V(s_t)"
+        ]
+        
+        y_pos = 0.95
+        for formula in formulas:
+            if '=' in formula or 'where' in formula:
+                fontsize = 10
+            else:
+                fontsize = 11
+                y_pos -= 0.05
+            
+            ax.text(0.05, y_pos, formula, fontsize=fontsize,
+                   verticalalignment='top', transform=ax.transAxes)
+            y_pos -= 0.08
+        
+        ax.set_title('Mathematical Formulas')
+        
+        plt.tight_layout()
+        plt.show()
+        
+        print("\nKEY INSIGHTS:")
+        print("\n1. Monte Carlo (λ=1):")
+        print("   - Unbiased estimator")
+        print("   - High variance")
+        print("   - Uses full returns")
+        
+        print("\n2. TD(0) (λ=0):")
+        print("   - Biased estimator")
+        print("   - Low variance")
+        print("   - Uses 1-step returns")
+        
+        print("\n3. GAE (0<λ<1):")
+        print("   - Smooth interpolation between TD and MC")
+        print("   - Adjustable bias-variance tradeoff")
+        print("   - Typically λ=0.95 works well")
+        
+        print("\nPRACTICAL RECOMMENDATIONS:")
+        print("1. Start with λ=0.95 for most problems")
+        print("2. Use GAE for stable learning")
+        print("3. Monitor advantage variance during training")
+        print("4. Adjust λ based on environment stochasticity")
+        
+        return mc_advantages, td_advantages, gae_advantages
+
+# Run advantage estimation comparison
+mc_adv, td_adv, gae_adv = AdvantageEstimation().compare_advantage_methods()
+```
+
+#### **9.6 Chapter Project: Lunar Lander with Policy Gradients**
+
+```python
+def lunar_lander_project():
+    """Lunar Lander with Policy Gradient methods"""
+    print("="*70)
+    print("LUNAR LANDER PROJECT")
+    print("="*70)
+    
+    try:
+        import gymnasium as gym
+        gym_available = True
+    except ImportError:
+        print("gymnasium not available. Creating custom environment...")
+        gym_available = False
+    
+    if gym_available:
+        # Use actual LunarLander environment
+        print("\n1. INITIALIZING LUNAR LANDER ENVIRONMENT...")
+        env = gym.make('LunarLander-v2', render_mode='rgb_array')
+        
+        print(f"   State dimension: {env.observation_space.shape[0]}")
+        print(f"   Action space: {env.action_space.n} discrete actions")
+        print("\n   Actions: 0=do nothing, 1=left engine, 2=main engine, 3=right engine")
+        print("   Goal: Land softly between flags")
+        print("   Reward: 100-140 for landing, -100 for crashing, -0.3/frame for main engine")
+        
+        # Create a wrapper for our training loop
+        class GymEnvWrapper:
+            def __init__(self, gym_env):
+                self.env = gym_env
+                self.state_dim = gym_env.observation_space.shape[0]
+                self.action_dim = gym_env.action_space.n
+            
+            def reset(self):
+                state, _ = self.env.reset()
+                return state
+            
+            def step(self, action):
+                state, reward, terminated, truncated, _ = self.env.step(action)
+                done = terminated or truncated
+                return state, reward, done
+            
+            def render(self):
+                return self.env.render()
+        
+        wrapped_env = GymEnvWrapper(env)
+        state_dim = wrapped_env.state_dim
+        action_dim = wrapped_env.action_dim
+        
+    else:
+        # Create a simplified Lunar Lander environment
+        print("\n1. CREATING SIMPLIFIED LUNAR LANDER ENVIRONMENT...")
+        
+        class SimpleLunarLander:
+            def __init__(self):
+                # State: [x, y, vx, vy, angle, angular_velocity, left_leg, right_leg]
+                self.state_dim = 8
+                self.action_dim = 4  # 0: none, 1: left, 2: main, 3: right
+                
+                # Initial state
+                self.reset()
+            
+            def reset(self):
+                # Start at random position
+                self.x = np.random.uniform(-0.5, 0.5)
+                self.y = np.random.uniform(1.0, 1.5)
+                self.vx = np.random.uniform(-0.2, 0.2)
+                self.vy = np.random.uniform(-0.5, 0)
+                self.angle = np.random.uniform(-0.2, 0.2)
+                self.angular_velocity = np.random.uniform(-0.1, 0.1)
+                self.left_leg = 0
+                self.right_leg = 0
+                self.steps = 0
+                
+                return self._get_state()
+            
+            def step(self, action):
+                # Simplified physics
+                dt = 0.05
+                g = -1.5  # Gravity
+                
+                # Apply action
+                if action == 1:  # left engine
+                    self.vx += 0.1 * dt
+                    self.vy += 0.5 * dt
+                    self.angular_velocity += 0.1 * dt
+                elif action == 2:  # main engine
+                    self.vy += 1.0 * dt
+                elif action == 3:  # right engine
+                    self.vx -= 0.1 * dt
+                    self.vy += 0.5 * dt
+                    self.angular_velocity -= 0.1 * dt
+                
+                # Update physics
+                self.x += self.vx * dt
+                self.y += self.vy * dt + 0.5 * g * dt**2
+                self.vy += g * dt
+                self.angle += self.angular_velocity * dt
+                
+                # Keep angle in reasonable range
+                self.angle = np.clip(self.angle, -np.pi/2, np.pi/2)
+                
+                # Update leg contact
+                if self.y <= 0.1 and abs(self.angle) < 0.2:
+                    if self.x < -0.1:
+                        self.left_leg = 1
+                    elif self.x > 0.1:
+                        self.right_leg = 1
+                
+                # Calculate reward
+                reward = self._calculate_reward(action)
+                
+                # Check if done
+                self.steps += 1
+                done = (self.y <= 0) or (self.steps >= 200)
+                
+                return self._get_state(), reward, done
+            
+            def _calculate_reward(self, action):
+                # Base reward for being alive
+                reward = 0.1
+                
+                # Penalty for using main engine
+                if action == 2:
+                    reward -= 0.3
+                
+                # Reward for being upright
+                reward += 0.1 * (1.0 - abs(self.angle) / (np.pi/2))
+                
+                # Reward for being near center
+                reward += 0.1 * (1.0 - abs(self.x) / 0.5)
+                
+                # Reward for low speed
+                speed = np.sqrt(self.vx**2 + self.vy**2)
+                reward += 0.1 * (1.0 - min(speed, 2.0) / 2.0)
+                
+                # Landing bonus
+                if self.y <= 0:
+                    if abs(self.angle) < 0.2 and abs(self.x) < 0.1 and speed < 0.5:
+                        reward += 100  # Successful landing
+                        if self.left_leg and self.right_leg:
+                            reward += 40  # Both legs touched
+                    else:
+                        reward -= 100  # Crash
+                
+                return reward
+            
+            def _get_state(self):
+                return np.array([
+                    self.x, self.y, self.vx, self.vy,
+                    self.angle, self.angular_velocity,
+                    self.left_leg, self.right_leg
+                ])
+            
+            def render(self):
+                """Simple text render"""
+                print(f"Pos: ({self.x:.2f}, {self.y:.2f}), "
+                      f"Vel: ({self.vx:.2f}, {self.vy:.2f}), "
+                      f"Angle: {np.degrees(self.angle):.1f}°, "
+                      f"Steps: {self.steps}")
+        
+        wrapped_env = SimpleLunarLander()
+        state_dim = wrapped_env.state_dim
+        action_dim = wrapped_env.action_dim
+    
+    print("\n2. IMPLEMENTING ADVANCED POLICY GRADIENT AGENT...")
+    
+    class AdvancedPGAgent:
+        """Advanced Policy Gradient agent with GAE and entropy regularization"""
+        
+        def __init__(self, state_dim, action_dim, hidden_dim=256, 
+                    gamma=0.99, gae_lambda=0.95, lr=3e-4,
+                    entropy_coef=0.01, value_coef=0.5, max_grad_norm=0.5):
+            """
+            Initialize advanced PG agent
+            
+            Args:
+                state_dim: Dimension of state space
+                action_dim: Number of possible actions
+                hidden_dim: Size of hidden layers
+                gamma: Discount factor
+                gae_lambda: GAE parameter
+                lr: Learning rate
+                entropy_coef: Entropy regularization coefficient
+                value_coef: Value loss coefficient
+                max_grad_norm: Gradient clipping norm
+            """
+            self.state_dim = state_dim
+            self.action_dim = action_dim
+            self.gamma = gamma
+            self.gae_lambda = gae_lambda
+            self.entropy_coef = entropy_coef
+            self.value_coef = value_coef
+            self.max_grad_norm = max_grad_norm
+            
+            # Build networks
+            self.actor = self._build_actor(state_dim, hidden_dim, action_dim)
+            self.critic = self._build_critic(state_dim, hidden_dim)
+            
+            # Single optimizer for both networks
+            parameters = list(self.actor.parameters()) + list(self.critic.parameters())
+            self.optimizer = optim.Adam(parameters, lr=lr)
+            
+            # Training history
+            self.episode_rewards = []
+            self.episode_lengths = []
+            self.losses = []
+            self.entropies = []
+            self.value_losses = []
+            self.policy_losses = []
+            
+            # For GAE computation
+            self.states = []
+            self.actions = []
+            self.rewards = []
+            self.values = []
+            self.next_values = []
+            self.dones = []
+            self.log_probs = []
+        
+        def _build_actor(self, state_dim, hidden_dim, action_dim):
+            """Build actor network"""
+            return nn.Sequential(
+                nn.Linear(state_dim, hidden_dim),
+                nn.Tanh(),
+                nn.Linear(hidden_dim, hidden_dim),
+                nn.Tanh(),
+                nn.Linear(hidden_dim, action_dim)
+            )
+        
+        def _build_critic(self, state_dim, hidden_dim):
+            """Build critic network"""
+            return nn.Sequential(
+                nn.Linear(state_dim, hidden_dim),
+                nn.Tanh(),
+                nn.Linear(hidden_dim, hidden_dim),
+                nn.Tanh(),
+                nn.Linear(hidden_dim, 1)
+            )
+        
+        def select_action(self, state, training=True):
+            """
+            Select action using current policy
+            
+            Returns:
+                action: Selected action
+                log_prob: Log probability
+                value: State value
+                entropy: Policy entropy
+            """
+            state_tensor = torch.FloatTensor(state).unsqueeze(0)
+            
+            # Get action probabilities
+            logits = self.actor(state_tensor)
+            probs = F.softmax(logits, dim=-1)
+            dist = torch.distributions.Categorical(probs)
+            
+            # Sample action
+            if training:
+                action = dist.sample()
+            else:
+                action = torch.argmax(probs)
+            
+            log_prob = dist.log_prob(action)
+            entropy = dist.entropy()
+            value = self.critic(state_tensor)
+            
+            return action.item(), log_prob, value, entropy.item()
+        
+        def store_transition(self, state, action, reward, next_state, 
+                           log_prob, value, next_value, done):
+            """Store transition for GAE computation"""
+            self.states.append(state)
+            self.actions.append(action)
+            self.rewards.append(reward)
+            self.values.append(value.item())
+            self.next_values.append(next_value.item())
+            self.dones.append(done)
+            self.log_probs.append(log_prob)
+        
+        def compute_gae(self):
+            """Compute Generalized Advantage Estimation"""
+            advantages = []
+            returns = []
+            
+            # Compute TD errors
+            td_errors = []
+            for t in range(len(self.rewards)):
+                if self.dones[t]:
+                    td_target = self.rewards[t]
+                else:
+                    td_target = self.rewards[t] + self.gamma * self.next_values[t]
+                td_error = td_target - self.values[t]
+                td_errors.append(td_error)
+            
+            # Compute GAE advantages
+            advantage = 0
+            for t in reversed(range(len(self.rewards))):
+                if self.dones[t]:
+                    advantage = 0
+                advantage = td_errors[t] + self.gamma * self.gae_lambda * advantage
+                advantages.insert(0, advantage)
+            
+            # Compute returns
+            for t in range(len(self.rewards)):
+                G = 0
+                for k in range(t, len(self.rewards)):
+                    G += (self.gamma ** (k - t)) * self.rewards[k]
+                returns.append(G)
+            
+            return advantages, returns
+        
+        def update(self):
+            """Update networks using stored transitions"""
+            if not self.states:
+                return 0, 0, 0
+            
+            # Compute advantages and returns
+            advantages, returns = self.compute_gae()
+            
+            # Convert to tensors
+            states_tensor = torch.FloatTensor(np.array(self.states))
+            actions_tensor = torch.LongTensor(self.actions)
+            log_probs_tensor = torch.stack(self.log_probs)
+            advantages_tensor = torch.FloatTensor(advantages)
+            returns_tensor = torch.FloatTensor(returns)
+            
+            # Normalize advantages
+            advantages_tensor = (advantages_tensor - advantages_tensor.mean()) / (advantages_tensor.std() + 1e-8)
+            
+            # Get current policy distribution
+            current_logits = self.actor(states_tensor)
+            current_probs = F.softmax(current_logits, dim=-1)
+            current_dist = torch.distributions.Categorical(current_probs)
+            
+            # Get current log probabilities
+            current_log_probs = current_dist.log_prob(actions_tensor)
+            
+            # Policy loss
+            ratio = torch.exp(current_log_probs - log_probs_tensor.detach())
+            policy_loss = -(ratio * advantages_tensor).mean()
+            
+            # Value loss
+            values = self.critic(states_tensor).squeeze()
+            value_loss = F.mse_loss(values, returns_tensor)
+            
+            # Entropy bonus
+            entropy = current_dist.entropy().mean()
+            
+            # Total loss
+            loss = (policy_loss 
+                   + self.value_coef * value_loss 
+                   - self.entropy_coef * entropy)
+            
+            # Optimize
+            self.optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
+            torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
+            self.optimizer.step()
+            
+            # Clear buffers
+            self.clear_buffers()
+            
+            return loss.item(), policy_loss.item(), value_loss.item(), entropy.item()
+        
+        def clear_buffers(self):
+            """Clear stored transitions"""
+            self.states.clear()
+            self.actions.clear()
+            self.rewards.clear()
+            self.values.clear()
+            self.next_values.clear()
+            self.dones.clear()
+            self.log_probs.clear()
+        
+        def train_episode(self, env, max_steps=1000, render=False):
+            """
+            Train for one episode
+            
+            Returns:
+                episode_reward: Total reward
+                episode_length: Episode length
+                loss: Training loss
+            """
+            state = env.reset()
+            done = False
+            episode_reward = 0
+            episode_length = 0
+            
+            while not done and episode_length < max_steps:
+                if render:
+                    env.render()
+                
+                # Select action
+                action, log_prob, value, entropy = self.select_action(state, training=True)
+                
+                # Take action
+                next_state, reward, done = env.step(action)
+                
+                # Get next state value
+                next_state_tensor = torch.FloatTensor(next_state).unsqueeze(0)
+                with torch.no_grad():
+                    next_value = self.critic(next_state_tensor)
+                
+                # Store transition
+                self.store_transition(state, action, reward, next_state,
+                                    log_prob, value, next_value, done)
+                
+                # Update
+                episode_reward += reward
+                episode_length += 1
+                state = next_state
+            
+            # Update policy
+            loss, policy_loss, value_loss, entropy_val = self.update()
+            
+            # Store history
+            self.episode_rewards.append(episode_reward)
+            self.episode_lengths.append(episode_length)
+            self.losses.append(loss)
+            self.policy_losses.append(policy_loss)
+            self.value_losses.append(value_loss)
+            self.entropies.append(entropy_val)
+            
+            return episode_reward, episode_length, loss
+        
+        def evaluate(self, env, num_episodes=5, render=False):
+            """
+            Evaluate agent performance
+            
+            Returns:
+                mean_reward: Average reward
+                std_reward: Standard deviation
+                all_rewards: List of rewards
+            """
+            rewards = []
+            
+            for episode in range(num_episodes):
+                state = env.reset()
+                done = False
+                episode_reward = 0
+                
+                if render:
+                    print(f"\nEvaluation Episode {episode + 1}:")
+                
+                while not done:
+                    action, _, _, _ = self.select_action(state, training=False)
+                    state, reward, done = env.step(action)
+                    episode_reward += reward
+                    
+                    if render:
+                        env.render()
+                
+                rewards.append(episode_reward)
+                
+                if render:
+                    print(f"  Episode reward: {episode_reward:.1f}")
+            
+            mean_reward = np.mean(rewards)
+            std_reward = np.std(rewards)
+            
+            return mean_reward, std_reward, rewards
+    
+    print("\n3. INITIALIZING ADVANCED PG AGENT...")
+    print(f"   State dimension: {state_dim}")
+    print(f"   Action dimension: {action_dim}")
+    print(f"   Network: {state_dim} → 256 → 256 → {action_dim}")
+    print(f"   GAE λ: 0.95, Entropy coefficient: 0.01")
+    print(f"   Learning rate: 3e-4, Max grad norm: 0.5")
+    
+    agent = AdvancedPGAgent(
+        state_dim=state_dim,
+        action_dim=action_dim,
+        hidden_dim=256,
+        gamma=0.99,
+        gae_lambda=0.95,
+        lr=3e-4,
+        entropy_coef=0.01,
+        value_coef=0.5,
+        max_grad_norm=0.5
+    )
+    
+    print("\n4. TRAINING AGENT...")
+    print("   (Training for 2000 episodes)")
+    
+    num_episodes = 2000
+    print_every = 100
+    best_reward = -float('inf')
+    
+    for episode in range(num_episodes):
+        episode_reward, episode_length, loss = agent.train_episode(
+            wrapped_env, max_steps=500
+        )
+        
+        # Track best reward
+        if episode_reward > best_reward:
+            best_reward = episode_reward
+        
+        # Print progress
+        if (episode + 1) % print_every == 0:
+            avg_reward = np.mean(agent.episode_rewards[-print_every:])
+            avg_length = np.mean(agent.episode_lengths[-print_every:])
+            avg_loss = np.mean(agent.losses[-print_every:])
+            
+            print(f"   Episode {episode + 1:4d} | "
+                  f"Avg Reward: {avg_reward:7.1f} | "
+                  f"Avg Length: {avg_length:5.1f} | "
+                  f"Loss: {avg_loss:8.4f} | "
+                  f"Best: {best_reward:7.1f}")
+    
+    print("\n5. VISUALIZING RESULTS...")
+    
+    # Create comprehensive visualization
+    fig, axes = plt.subplots(3, 3, figsize=(15, 12))
+    
+    # Plot 1: Learning curve
+    ax = axes[0, 0]
+    window = 50
+    if len(agent.episode_rewards) > window:
+        smoothed_rewards = np.convolve(agent.episode_rewards, 
+                                      np.ones(window)/window, 
+                                      mode='valid')
+        ax.plot(smoothed_rewards, linewidth=2)
+        ax.set_xlabel('Episode')
+        ax.set_ylabel(f'Average Reward ({window}-episode window)')
+        ax.set_title('Learning Curve')
+        ax.grid(True, alpha=0.3)
+        
+        # Mark success threshold (typically > 200 for LunarLander)
+        ax.axhline(y=200, color='green', linestyle='--', alpha=0.5,
+                  label='Success threshold (~200)')
+        ax.legend()
+    
+    # Plot 2: Episode lengths
+    ax = axes[0, 1]
+    if len(agent.episode_lengths) > window:
+        smoothed_lengths = np.convolve(agent.episode_lengths,
+                                      np.ones(window)/window,
+                                      mode='valid')
+        ax.plot(smoothed_lengths, linewidth=2)
+        ax.set_xlabel('Episode')
+        ax.set_ylabel(f'Average Length ({window}-episode window)')
+        ax.set_title('Episode Lengths')
+        ax.grid(True, alpha=0.3)
+    
+    # Plot 3: Loss components
+    ax = axes[0, 2]
+    if agent.losses and agent.policy_losses and agent.value_losses:
+        loss_window = max(1, len(agent.losses) // 50)
+        if loss_window > 1:
+            smoothed_total = np.convolve(agent.losses,
+                                        np.ones(loss_window)/loss_window,
+                                        mode='valid')
+            smoothed_policy = np.convolve(agent.policy_losses,
+                                         np.ones(loss_window)/loss_window,
+                                         mode='valid')
+            smoothed_value = np.convolve(agent.value_losses,
+                                        np.ones(loss_window)/loss_window,
+                                        mode='valid')
+            
+            ax.plot(smoothed_total, label='Total Loss', linewidth=2)
+            ax.plot(smoothed_policy, label='Policy Loss', linewidth=2, alpha=0.7)
+            ax.plot(smoothed_value, label='Value Loss', linewidth=2, alpha=0.7)
+            ax.set_xlabel('Episode')
+            ax.set_ylabel(f'Smoothed Loss (window={loss_window})')
+            ax.set_title('Loss Components')
+            ax.set_yscale('log')
+            ax.legend()
+            ax.grid(True, alpha=0.3)
+    
+    # Plot 4: Entropy over time
+    ax = axes[1, 0]
+    if agent.entropies:
+        entropy_window = max(1, len(agent.entropies) // 20)
+        if entropy_window > 1:
+            smoothed_entropy = np.convolve(agent.entropies,
+                                          np.ones(entropy_window)/entropy_window,
+                                          mode='valid')
+            ax.plot(smoothed_entropy, linewidth=2, color='purple')
+            ax.set_xlabel('Episode')
+            ax.set_ylabel(f'Policy Entropy (window={entropy_window})')
+            ax.set_title('Exploration Over Time')
+            ax.grid(True, alpha=0.3)
+            
+            # Theoretical maximum entropy for discrete actions
+            max_entropy = np.log(action_dim)
+            ax.axhline(y=max_entropy, color='red', linestyle='--', alpha=0.5,
+                      label=f'Max entropy: {max_entropy:.2f}')
+            ax.legend()
+    
+    # Plot 5: Reward distribution
+    ax = axes[1, 1]
+    if len(agent.episode_rewards) > 100:
+        recent_rewards = agent.episode_rewards[-100:]
+        ax.hist(recent_rewards, bins=20, alpha=0.7, edgecolor='black')
+        ax.set_xlabel('Episode Reward')
+        ax.set_ylabel('Frequency')
+        ax.set_title('Recent Reward Distribution')
+        ax.grid(True, alpha=0.3)
+        
+        # Add mean line
+        mean_reward = np.mean(recent_rewards)
+        ax.axvline(x=mean_reward, color='red', linestyle='--', alpha=0.7,
+                  label=f'Mean: {mean_reward:.1f}')
+        ax.legend()
+    
+    # Plot 6: Learning stages
+    ax = axes[1, 2]
+    # Divide training into stages
+    if len(agent.episode_rewards) > 300:
+        stage_size = len(agent.episode_rewards) // 3
+        stages = ['Early', 'Middle', 'Late']
+        stage_rewards = []
+        
+        for i in range(3):
+            start = i * stage_size
+            end = (i + 1) * stage_size if i < 2 else len(agent.episode_rewards)
+            stage_rewards.append(agent.episode_rewards[start:end])
+        
+        # Create box plot
+        bp = ax.boxplot(stage_rewards, labels=stages, patch_artist=True)
+        
+        # Color boxes
+        colors = ['lightblue', 'lightgreen', 'lightcoral']
+        for patch, color in zip(bp['boxes'], colors):
+            patch.set_facecolor(color)
+        
+        ax.set_ylabel('Episode Reward')
+        ax.set_title('Learning Progress by Stage')
+        ax.grid(True, alpha=0.3)
+    
+    # Plot 7: Action distribution (last episode)
+    ax = axes[2, 0]
+    # This would require tracking actions during evaluation
+    ax.text(0.5, 0.5, 'Action distribution analysis\nwould require tracking actions',
+            ha='center', va='center', transform=ax.transAxes, fontsize=10)
+    ax.set_title('Action Distribution')
+    ax.axis('off')
+    
+    # Plot 8: Value function learning
+    ax = axes[2, 1]
+    # Simplified value function analysis
+    if hasattr(agent, 'value_history'):
+        ax.text(0.5, 0.5, 'Value function learning curve\nwould be shown here',
+                ha='center', va='center', transform=ax.transAxes, fontsize=10)
+    else:
+        ax.text(0.5, 0.5, 'Value function metrics\nnot tracked in this demo',
+                ha='center', va='center', transform=ax.transAxes, fontsize=10)
+    ax.set_title('Critic Learning')
+    ax.axis('off')
+    
+    # Plot 9: Success rate over time
+    ax = axes[2, 2]
+    if len(agent.episode_rewards) > window:
+        # Define success as reward > 200 (for LunarLander)
+        success_threshold = 200
+        success_rates = []
+        
+        for i in range(0, len(agent.episode_rewards) - window + 1, window):
+            window_rewards = agent.episode_rewards[i:i + window]
+            success_rate = sum(1 for r in window_rewards if r > success_threshold) / len(window_rewards)
+            success_rates.append(success_rate)
+        
+        if success_rates:
+            ax.plot(range(0, len(agent.episode_rewards), window)[:len(success_rates)], 
+                   success_rates, 'o-', linewidth=2, markersize=6)
+            ax.set_xlabel('Episode')
+            ax.set_ylabel('Success Rate')
+            ax.set_title(f'Success Rate (reward > {success_threshold})')
+            ax.set_ylim(-0.05, 1.05)
+            ax.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    print("\n6. EVALUATING LEARNED AGENT...")
+    
+    # Run evaluation
+    eval_episodes = 10
+    print(f"\n   Running evaluation for {eval_episodes} episodes...")
+    
+    mean_reward, std_reward, eval_rewards = agent.evaluate(
+        wrapped_env, num_episodes=eval_episodes, render=False
+    )
+    
+    print(f"\n   Evaluation Results:")
+    print(f"   Average reward: {mean_reward:.1f} ± {std_reward:.1f}")
+    print(f"   Best episode: {np.max(eval_rewards):.1f}")
+    print(f"   Worst episode: {np.min(eval_rewards):.1f}")
+    
+    # Success rate
+    success_threshold = 200
+    success_count = sum(1 for r in eval_rewards if r > success_threshold)
+    print(f"   Success rate (reward > {success_threshold}): {success_count}/{eval_episodes} ({success_count/eval_episodes:.1%})")
+    
+    print("\n7. KEY INSIGHTS FROM LUNAR LANDER PROJECT:")
+    
+    print("\n   What Policy Gradients learned:")
+    print("   1. Balance thrusters to control descent")
+    print("   2. Soft landing requires careful timing")
+    print("   3. Need to manage fuel (main engine penalty)")
+    
+    print("\n   Challenges observed:")
+    print("   1. High-dimensional continuous state space")
+    print("   2. Sparse rewards (only at landing)")
+    print("   3. Need for exploration in early training")
+    
+    print("\n   Advanced techniques used:")
+    print("   1. Generalized Advantage Estimation (GAE)")
+    print("   2. Entropy regularization for exploration")
+    print("   3. Value function as baseline (Actor-Critic)")
+    print("   4. Gradient clipping for stability")
+    
+    print("\n   Comparison with value-based methods:")
+    print("   1. Policy gradients handle continuous actions naturally")
+    print("   2. Can learn stochastic policies")
+    print("   3. Direct optimization of what we care about")
+    print("   4. Often more sample-efficient for complex tasks")
+    
+    print("\n8. NEXT STEPS:")
+    print("   For even better performance:")
+    print("   1. Use PPO (Proximal Policy Optimization)")
+    print("   2. Try TRPO (Trust Region Policy Optimization)")
+    print("   3. Implement parallel environments")
+    print("   4. Add reward shaping")
+    
+    return agent, wrapped_env
+
+# Run Lunar Lander project
+lunar_agent, lunar_env = lunar_lander_project()
+```
+
+**Chapter 9 Key Takeaways:**
+
+1. **Policy Gradient Philosophy:**
+   - Directly optimize policy parameters θ
+   - Output action probabilities π_θ(a|s)
+   - Natural for continuous/stochastic actions
+
+2. **Policy Gradient Theorem:**
+   - ∇_θ J(θ) = E[Σ_t ∇_θ log π_θ(a_t|s_t) G_t]
+   - Only need log probabilities of actions taken
+   - Environment dynamics don't matter (model-free)
+
+3. **REINFORCE Algorithm:**
+   - Monte Carlo policy gradient
+   - Simple but high variance
+   - Collect full episode, then update
+   - Baseline subtraction reduces variance
+
+4. **Actor-Critic Methods:**
+   - Actor: Learns policy π_θ(a|s)
+   - Critic: Learns value function V_φ(s)
+   - Advantages: A(s,a) = r + γV(s') - V(s)
+   - Lower variance than REINFORCE
+
+5. **Generalized Advantage Estimation (GAE):**
+   - A^{GAE} = Σ_{l=0}^{∞} (γλ)^l δ_{t+l}
+   - λ=0: TD(0) (low variance, high bias)
+   - λ=1: Monte Carlo (high variance, low bias)
+   - 0<λ<1: Interpolation (adjustable tradeoff)
+
+6. **Advanced Techniques:**
+   - Entropy regularization: Encourages exploration
+   - Gradient clipping: Prevents large updates
+   - Value function clipping (PPO)
+   - Trust regions (TRPO)
+
+7. **Lunar Lander Project:**
+   - Demonstrated policy gradients on complex task
+   - Used GAE for stable learning
+   - Entropy regularization for exploration
+   - Showed practical implementation details
+
+8. **Comparison with Value-Based Methods:**
+   - **Policy Gradients:** Direct, stochastic, continuous actions
+   - **Value-Based:** Indirect, often deterministic, discrete actions
+   - **Actor-Critic:** Best of both worlds
+
+9. **Practical Implementation Tips:**
+   - Start with REINFORCE for understanding
+   - Use Actor-Critic for better performance
+   - Implement GAE with λ=0.95
+   - Add entropy regularization
+   - Monitor learning curves closely
+   - Tune learning rates carefully
+
+---
+
